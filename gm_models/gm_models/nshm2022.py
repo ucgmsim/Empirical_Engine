@@ -2,7 +2,9 @@
 
 Weights from Bradley et al. (2024), as in `oq_wrapper`'s
 ``gmm_logic_tree_configs/nshm_2022_config.yaml``: each model's weight is split
-0.3 / 0.4 / 0.3 over its LOWER / CENTRAL / UPPER epistemic branches.
+0.3 / 0.4 / 0.3 over its LOWER / CENTRAL / UPPER epistemic branches. Every
+model runs in its default region (see `Model.regions`), which is the region
+the NZ NSHM 2022 uses.
 """
 
 from collections.abc import Sequence
@@ -12,6 +14,7 @@ import pandas as pd
 import xarray as xr
 
 from . import constants
+from .logic_tree import LogicTree, ModelBranch
 from .models import (
     A_22,
     AG_20,
@@ -58,18 +61,24 @@ MODELS: dict[constants.TectType, dict[Model, float]] = {
 }
 
 
+NSHM2022 = LogicTree(
+    "NSHM2022",
+    {
+        tect_type: [ModelBranch(model, weight) for model, weight in models.items()]
+        for tect_type, models in MODELS.items()
+    },
+    BRANCH_WEIGHTS,
+    ims=frozenset({"pSA"}),
+)
+
+
 def run_nshm2022(
     tect_type: constants.TectType,
     rupture_df: pd.DataFrame,
     im: str,
     periods: Sequence[float] | np.ndarray,
 ) -> xr.Dataset:
-    """Run the NZ NSHM 2022 GMCM logic tree.
-
-    The branches are combined as a mixture, as in
-    `oq_wrapper.run_gmm_logic_tree`: the mean is the weighted mean of the
-    branch ln means, and the total variance is the weighted mean of the
-    branch variances plus the between-branch variance of the ln means.
+    """Run the NZ NSHM 2022 GMCM logic tree, `NSHM2022`.
 
     Parameters
     ----------
@@ -86,58 +95,7 @@ def run_nshm2022(
     Returns
     -------
     xr.Dataset
-        ``ln_mean`` and ``std_total`` over ``(site, period)``, and the
-        per-branch ``branch_ln_mean`` and ``branch_std_total`` over
-        ``(branch, site, period)``. The ``branch`` dimension has coordinates
-        ``model``, ``epistemic_branch`` (indexed, so a branch is
-        selected with ``.sel(model=..., epistemic_branch=...)``) and
-        ``weight``. Inter- and intra-event
-        standard deviations are not combined.
-
-    Raises
-    ------
-    ValueError
-        If `im` is not ``"pSA"``, `tect_type` is unsupported, or a model
-        rejects `rupture_df` or `periods`.
+        The mixture of the branches and the per-branch values, see
+        `LogicTree.run`.
     """
-    if im != "pSA":
-        raise ValueError(f"The NSHM 2022 logic tree only defines pSA, not {im}")
-    if tect_type not in MODELS:
-        raise ValueError(f"NSHM 2022 does not support tectonic type {tect_type}")
-    models = MODELS[tect_type]
-    branches = [(model, branch) for model in models for branch in BRANCH_WEIGHTS]
-    ds = (
-        xr.concat(
-            [
-                model.run(tect_type, rupture_df, im, periods, epistemic_branch=branch)[
-                    ["ln_mean", "std_total"]
-                ]
-                for model, branch in branches
-            ],
-            dim="branch",
-            combine_attrs="drop",
-        )
-        .assign_coords(
-            model=("branch", [model.name for model, _ in branches]),
-            epistemic_branch=("branch", [str(branch) for _, branch in branches]),
-            weight=(
-                "branch",
-                [models[model] * BRANCH_WEIGHTS[branch] for model, branch in branches],
-            ),
-        )
-        .set_xindex(["model", "epistemic_branch"])
-    )
-    ln_mean = (ds.weight * ds.ln_mean).sum("branch")
-    return xr.Dataset(
-        {
-            "ln_mean": ln_mean,
-            "std_total": np.sqrt(
-                (ds.weight * (ds.std_total**2 + (ds.ln_mean - ln_mean) ** 2)).sum(
-                    "branch"
-                )
-            ),
-            "branch_ln_mean": ds.ln_mean,
-            "branch_std_total": ds.std_total,
-        },
-        attrs={"model": "NSHM2022", "tect_type": str(tect_type)},
-    )
+    return NSHM2022.run(tect_type, rupture_df, im, periods)
