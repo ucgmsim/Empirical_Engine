@@ -12,14 +12,18 @@ ds = gmm.P_21.run(
 )
 ```
 
-Every model is a `gmm.Model` (`gmm.P_21`, `gmm.ASK_14`, ...) whose `run` takes the tectonic type, a rupture/site dataframe (OpenQuake column names, Z1.0 in km, as for `oq_wrapper.run_gmm`) and the IM, and returns an `xarray.Dataset` (see below). Models with epistemic branches take `epistemic_branch=`, the NZ NSHM2022 ones `modified_sigma=`, and passing an argument a model does not have is an error.
+Every model is a `gmm.Model` (`gmm.P_21`, `gmm.ASK_14`, ...) whose `run` takes the tectonic type, a rupture/site dataframe (OpenQuake column names, Z1.0 and Z2.5 in km, as for `oq_wrapper.run_gmm`) and the IM, and returns an `xarray.Dataset` (see below). Models with epistemic branches take `epistemic_branch=`, the NZ NSHM2022 ones `modified_sigma=`, models with regional terms `region=` (see [Regions](#regions)), and passing an argument a model does not have is an error.
 
-The columns a model needs are the parameter names of its Rust inputs constructor for the tectonic type, e.g. `inspect.signature(gmm.P_21.inputs[TectType.SUBDUCTION_SLAB])`, and a missing one is reported by name. Optional columns: `vs30measured`, `is_aftershock` (default False) and `xvf` (default 0).
+The columns a model needs are the parameter names of its Rust inputs constructor for the tectonic type, e.g. `inspect.signature(gmm.P_21.inputs[TectType.SUBDUCTION_SLAB])`, and a missing one is reported by name. Optional columns: `vs30measured`, `is_aftershock` (default False), `xvf` (default 0) and `z2pt5` (default NaN, no basin term; required by K_20_NZ in its CAS and JPN regions).
+
+Tectonic types (`gmm.constants.TectType`) are `ACTIVE_SHALLOW`, `VOLCANIC`, `SUBDUCTION_INTERFACE`, `SUBDUCTION_SLAB` and `STABLE_CONTINENTAL`. No model supports `STABLE_CONTINENTAL` yet. The values are stored as text elsewhere (e.g. `imdb`'s `tect_type` column), so they never change.
 
 ## Models
 
-- **K_20**: NZ NSHM2022 modification of Kuehn et al. (2020), global (GLO) region, subduction interface/slab (backarc term, modified sigma, epistemic branches).
-- **K_20_NZ**: Kuehn et al. (2020) NGA-Subduction model with the New Zealand regional coefficients and basin term.
+Each model is a **New Zealand** model (fitted to, or adjusted for, New Zealand data: A_22, S_22, Br_13, and the NZ NSHM2022 modifications K_20, P_21 and AG_20 with their backarc term and modified sigma), a **regional** model of another region (fixed to California, Cascadia or Europe), or a **global** model, as below. A model with a `region=` parameter is global or regional depending on the region.
+
+- **K_20**: NZ NSHM2022 modification of Kuehn et al. (2020), subduction interface/slab (backarc term, modified sigma, epistemic branches). New Zealand model; region `GLO` by default, any K_20 region (epistemic branches only in `GLO`).
+- **K_20_NZ**: Kuehn et al. (2020) NGA-Subduction model with regional coefficients and basin term. Region `NZL` by default, any K_20 region.
 - **P_20**: Parker et al. (2020) NGA-Subduction global model, subduction interface/slab, no regional adjustments.
 - **P_21**: NZ NSHM2022 modification of Parker et al. (2020), global (GLO) region, the subduction interface/slab model used in NZ's NSHM2022 logic tree.
 - **AG_20**: NZ NSHM2022 modification of Abrahamson and Gulerce (2020), global (GLO) region with the slab backarc term and epistemic branches.
@@ -27,7 +31,7 @@ The columns a model needs are the parameter names of its Rust inputs constructor
 - **A_22**: Atkinson (2022) NZ NSHM backbone model for active shallow crust (and volcanic), subduction interface and slab, with the NSHM2022 modified sigma.
 - **S_22**: Stafford (2022) NZ NSHM backbone model (modified Chiou and Youngs 2014) for active shallow crust (and volcanic).
 - **ASK_14**: Abrahamson, Silva and Kamai (2014) NGA-West2, default California model for mainshocks (no aftershock or regional terms), active shallow and volcanic.
-- **BSSA_14**: Boore, Stewart, Seyhan and Atkinson (2014) NGA-West2, global model without basin term, active shallow and volcanic.
+- **BSSA_14**: Boore, Stewart, Seyhan and Atkinson (2014) NGA-West2 without basin term, active shallow and volcanic. Global by default (`GLO`), or the China/Turkey (`CHN_TUR`) or Italy/Japan (`ITA_JPN`) anelastic attenuation.
 - **CY_14**: Chiou and Youngs (2014) NGA-West2, default OpenQuake configuration (California region, hanging-wall term on), for active shallow and volcanic.
 - **Br_13**: Bradley (2013) New Zealand active shallow crust model (`Bradley2013`, and `Bradley2013Volc` for volcanic), PGA and SA.
 - **CB_14**: Campbell and Bozorgnia (2014) NGA-West2, with estimated rupture width and OpenQuake's `sigma_mu_epsilon` epistemic branches (active shallow and volcanic).
@@ -38,9 +42,24 @@ The columns a model needs are the parameter names of its Rust inputs constructor
 - **BA_18**: Bayless and Abrahamson (2018) effective amplitude spectrum (`EAS`, `frequencies=`) for active shallow crust. Above the 24 Hz regression limit it follows the paper rather than OpenQuake, whose total sigma there reads placeholder coefficients (see `src-rust/ba18.rs`).
 - **BCH_16**: BC Hydro (Abrahamson et al. 2016) with the ESHM20 theta6 calibration and the "Step" forearc/backarc taper, interface and slab.
 
-## Logic tree
+Models with no fixed region (global models): P_20, CB_14, CB_10, ZA_06, AS_16 and BA_18, and BSSA_14 in its default region. Models fixed to a region other than New Zealand: ASK_14 and CY_14 (California), A_18 (Cascadia adjustment) and BCH_16 (ESHM20 calibration, Europe).
 
-`gmm.run_nshm2022` runs the NZ NSHM 2022 GMCM logic tree (Bradley et al. 2024, pSA only), with the same models, weights and mixture combination as `oq_wrapper.run_gmm_logic_tree`. It returns the combined `ln_mean` and `std_total`, plus every branch's values along a `branch` dimension (coordinates `model`, `epistemic_branch`, `weight`).
+## Regions
+
+A model with regional terms has `Model.regions`, keyed by the region codes of its publication (OpenQuake's where it has them), and a `default_region`: the one `oq_wrapper` and the NZ NSHM 2022 logic tree use, so a run without `region=` is unchanged. Region codes are per model, because the publications divide the world differently (Kuehn et al. 2020 has one South America region, Parker et al. 2020 two). The region a model ran in is the `region` attribute of its result.
+
+| Model | Regions (default first) | Regional terms |
+|---|---|---|
+| K_20, K_20_NZ | `GLO` (K_20), `NZL` (K_20_NZ), `USA-AK`, `CAS`, `CAM`, `JPN`, `SAM`, `TWN` | c1, c6, c7, magnitude break, basin term (Z1.0 for NZL and TWN, Z2.5 for CAS and JPN; K_20 has none) |
+| BSSA_14 | `GLO`, `CHN_TUR`, `ITA_JPN` | anelastic attenuation Dc3 |
+
+Models with regional terms in their publication but no `region=` yet: P_20 and P_21 (Parker et al. 2020: Alaska, Aleutian, Cascadia, Central America, Japan, South America, Taiwan), AG_20 (other than `AG_20_NZ`), ASK_14, CY_14 and CB_14 (Japan, China, Taiwan, Italy, Wenchuan terms) and A_18. Their region is fixed as listed above.
+
+## Logic trees
+
+A `gmm.LogicTree` holds, per tectonic type, weighted models (`gmm.ModelBranch(model, weight, region=None, label=None)`) and the weights of the epistemic branches. `LogicTree.run` runs every branch and combines them as a mixture, as `oq_wrapper.run_gmm_logic_tree` does. It returns the combined `ln_mean` and `std_total`, plus every branch's values along a `branch` dimension (coordinates `model`, the branch label, and `epistemic_branch`, both indexed, then `region` and `weight`).
+
+`gmm.NSHM2022` is the NZ NSHM 2022 GMCM logic tree (Bradley et al. 2024, pSA only), with the same models, weights and mixture combination as `oq_wrapper.run_gmm_logic_tree`, and `gmm.run_nshm2022` runs it. `gmm.LOGIC_TREES` holds the logic trees by name; NSHM2022 is the only one.
 
 ## Examples
 
