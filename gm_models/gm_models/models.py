@@ -50,8 +50,8 @@ def _z1pt0_m(rupture_df: pd.DataFrame) -> np.ndarray:
     return z1pt0 * 1000
 
 
-# Optional columns and their default. A NaN depth switches a basin term off.
-_DEFAULTS = {"vs30measured": False, "is_aftershock": False, "xvf": 0.0, "z2pt5": np.nan}
+# Optional columns and their default, for every model.
+_DEFAULTS = {"vs30measured": False, "is_aftershock": False, "xvf": 0.0}
 _BOOL_COLUMNS = {"backarc", "vs30measured", "is_aftershock"}
 
 
@@ -86,9 +86,12 @@ class Model:
         no regional terms.
     default_region : str or None
         Region used when `run` is given none, one of `regions`.
+    defaults : Mapping[str, float]
+        Optional columns of this model and their default, on top of the
+        ones every model has (``vs30measured``, ``is_aftershock``, ``xvf``).
     region_columns : Mapping[str, frozenset[str]]
-        Optional columns (see ``_DEFAULTS``) that a region requires, e.g. the
-        ``z2pt5`` of a basin term.
+        Optional columns that a region requires, e.g. the ``z2pt5`` of a
+        basin term.
     """
 
     name: str
@@ -101,6 +104,7 @@ class Model:
     check: Callable[[pd.DataFrame], None] | None = None
     regions: Mapping[str, object] | None = None
     default_region: str | None = None
+    defaults: Mapping[str, float] = field(default_factory=dict)
     region_columns: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -201,7 +205,8 @@ class Model:
 
         ctor = self.inputs[tect_type]
         columns = inspect.signature(ctor).parameters.keys()
-        optional = _DEFAULTS.keys() - self.region_columns.get(region or "", set())
+        defaults = {**_DEFAULTS, **self.defaults}
+        optional = defaults.keys() - self.region_columns.get(region or "", set())
         utils.validate_columns(rupture_df, columns - self.fixed.keys() - optional)
         inputs = ctor(
             *(
@@ -210,7 +215,7 @@ class Model:
                 else _z1pt0_m(rupture_df)
                 if name == "z1pt0"
                 else rupture_df.get(
-                    name, pd.Series(_DEFAULTS.get(name), index=rupture_df.index)
+                    name, pd.Series(defaults.get(name), index=rupture_df.index)
                 ).to_numpy(dtype=np.bool_ if name in _BOOL_COLUMNS else np.float64)
                 for name in columns
             )
@@ -301,6 +306,8 @@ K_20_NZ = Model(
     fixed={"backarc": False},
     regions=K20_REGIONS,
     default_region="NZL",
+    # A NaN depth switches the basin term off; CAS and JPN need Z2.5.
+    defaults={"z2pt5": np.nan},
     region_columns={"CAS": frozenset({"z2pt5"}), "JPN": frozenset({"z2pt5"})},
 )
 # Parker et al. (2020) NGA-Subduction global model, no regional adjustments.

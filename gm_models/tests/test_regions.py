@@ -70,6 +70,25 @@ def test_z2pt5_is_required_in_its_basin_regions_only() -> None:
     gmm.K_20_NZ.run(INTERFACE, SUBDUCTION.assign(z2pt5=-999.0), "PGA", region="JPN")
 
 
+def test_z2pt5_stays_required_where_it_was() -> None:
+    rup = pd.DataFrame(
+        {
+            "mag": [6.0],
+            "rake": [0.0],
+            "dip": [90.0],
+            "ztor": [0.0],
+            "rrup": [20.0],
+            "rjb": [20.0],
+            "rx": [20.0],
+            "hypo_depth": [10.0],
+            "vs30": [400.0],
+            "z1pt0": [0.3],
+        }
+    )
+    with pytest.raises(ValueError, match="'z2pt5'"):
+        gmm.CB_14.run(CRUSTAL, rup, "PGA")
+
+
 def test_rejects_unknown_and_inapplicable_regions() -> None:
     with pytest.raises(ValueError, match="has no region 'XYZ'"):
         gmm.K_20.run(INTERFACE, SUBDUCTION, "PGA", region="XYZ")
