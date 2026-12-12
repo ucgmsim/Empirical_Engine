@@ -111,7 +111,7 @@ class P20Inputs:
 def p20(inputs: P20Inputs, im: IM) -> GMMResult: ...
 
 class K20Inputs:
-    """K20 input columns, one value per rupture-site pair (z1pt0 in metres)."""
+    """K20 input columns, one value per rupture-site pair (z1pt0 in metres, z2pt5 in km)."""
 
     @staticmethod
     def interface(
@@ -120,6 +120,7 @@ class K20Inputs:
         vs30: npt.NDArray[np.float64],
         ztor: npt.NDArray[np.float64],
         z1pt0: npt.NDArray[np.float64],
+        z2pt5: npt.NDArray[np.float64],
     ) -> K20Inputs:
         """Subduction interface inputs."""
 
@@ -130,17 +131,32 @@ class K20Inputs:
         vs30: npt.NDArray[np.float64],
         ztor: npt.NDArray[np.float64],
         z1pt0: npt.NDArray[np.float64],
+        z2pt5: npt.NDArray[np.float64],
         backarc: npt.NDArray[np.bool_],
     ) -> K20Inputs:
         """Subduction slab inputs."""
+
+class K20Region:
+    """Kuehn et al. (2020) region."""
+
+    Glo: K20Region
+    UsaAk: K20Region
+    Cas: K20Region
+    Cam: K20Region
+    Jpn: K20Region
+    Nzl: K20Region
+    Sam: K20Region
+    Twn: K20Region
 
 def k20(
     inputs: K20Inputs,
     im: IM,
     sigma_mu_epsilon: float,
     modified_sigma: bool,
+    *,
+    region: K20Region,
 ) -> GMMResult: ...
-def k20_nz(inputs: K20Inputs, im: IM) -> GMMResult: ...
+def k20_base(inputs: K20Inputs, im: IM, *, region: K20Region) -> GMMResult: ...
 
 class AG20Inputs:
     """AG20 input columns, one value per rupture-site pair."""
@@ -264,10 +280,20 @@ def ask14(
     im: IM,
     sigma_mu_epsilon: float,
 ) -> GMMResult: ...
+
+class Bssa14Region:
+    """Boore et al. (2014) anelastic attenuation (Dc3) region."""
+
+    Global: Bssa14Region
+    ChinaTurkey: Bssa14Region
+    ItalyJapan: Bssa14Region
+
 def bssa14(
     inputs: Bssa14Inputs,
     im: IM,
     sigma_mu_epsilon: float,
+    *,
+    region: Bssa14Region,
 ) -> GMMResult: ...
 
 class CY14Inputs:

@@ -62,7 +62,7 @@ mod _core {
     #[pymodule_export]
     use crate::branch::Branch;
     #[pymodule_export]
-    use crate::bssa14::{bssa14, Bssa14Inputs};
+    use crate::bssa14::{bssa14, Bssa14Inputs, Region as Bssa14Region};
     #[pymodule_export]
     use crate::cb10::{cb10, CB10Inputs};
     #[pymodule_export]
@@ -72,7 +72,7 @@ mod _core {
     #[pymodule_export]
     use crate::im::IM;
     #[pymodule_export]
-    use crate::k20::{k20, k20_nz, K20Inputs};
+    use crate::k20::{k20, k20_base, K20Inputs, Region as K20Region};
     #[pymodule_export]
     use crate::p20::{p20, P20Inputs};
     #[pymodule_export]

@@ -3,7 +3,13 @@
 A model's GMPE math lives in the compiled `gm_models._core` extension (see
 `src-rust/`). Its inputs constructors' signatures name the columns it needs,
 which `Model.run` takes from the rupture dataframe (OpenQuake column names,
-Z1.0 in km, as for `oq_wrapper.run_gmm`).
+Z1.0 and Z2.5 in km, as for `oq_wrapper.run_gmm`).
+
+A model with regional terms has `Model.regions`, keyed by the region codes of
+its publication (or OpenQuake's), and a default region: the one `oq_wrapper`
+and the NZ NSHM 2022 logic tree use. Region codes are the model's own, as the
+publications divide the world differently (e.g. Kuehn et al. 2020 has one
+South America region, Parker et al. 2020 two).
 """
 
 import inspect
@@ -44,8 +50,8 @@ def _z1pt0_m(rupture_df: pd.DataFrame) -> np.ndarray:
     return z1pt0 * 1000
 
 
-# Optional columns and their default.
-_DEFAULTS = {"vs30measured": False, "is_aftershock": False, "xvf": 0.0}
+# Optional columns and their default. A NaN depth switches a basin term off.
+_DEFAULTS = {"vs30measured": False, "is_aftershock": False, "xvf": 0.0, "z2pt5": np.nan}
 _BOOL_COLUMNS = {"backarc", "vs30measured", "is_aftershock"}
 
 
@@ -75,6 +81,14 @@ class Model:
         Inputs the model fixes rather than reading from the rupture dataframe.
     check : Callable[[pd.DataFrame], None] or None
         Extra validation of the rupture dataframe, raising ``ValueError``.
+    regions : Mapping[str, object] or None
+        `core`'s ``region`` argument per region code, None if the model has
+        no regional terms.
+    default_region : str or None
+        Region used when `run` is given none, one of `regions`.
+    region_columns : Mapping[str, frozenset[str]]
+        Optional columns (see ``_DEFAULTS``) that a region requires, e.g. the
+        ``z2pt5`` of a basin term.
     """
 
     name: str
@@ -85,6 +99,29 @@ class Model:
     options: Mapping[str, bool] = field(default_factory=dict)
     fixed: Mapping[str, float | bool] = field(default_factory=dict)
     check: Callable[[pd.DataFrame], None] | None = None
+    regions: Mapping[str, object] | None = None
+    default_region: str | None = None
+    region_columns: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Check that the region fields agree.
+
+        Raises
+        ------
+        ValueError
+            If `default_region` is not one of `regions`, or `region_columns`
+            names a region the model does not have.
+        """
+        regions = self.regions or {}
+        if (self.regions is None) != (self.default_region is None) or (
+            self.default_region is not None and self.default_region not in regions
+        ):
+            raise ValueError(
+                f"{self.name}: default_region {self.default_region!r} is not one of"
+                f" its regions {list(regions)}"
+            )
+        if unknown := self.region_columns.keys() - regions.keys():
+            raise ValueError(f"{self.name} has no regions {sorted(unknown)}")
 
     def run(
         self,
@@ -96,6 +133,7 @@ class Model:
         frequencies: Sequence[float] | np.ndarray | None = None,
         epistemic_branch: EpistemicBranch | None = None,
         modified_sigma: bool | None = None,
+        region: str | None = None,
         **options: bool,
     ) -> xr.Dataset:
         """Run the model.
@@ -120,6 +158,9 @@ class Model:
             Whether to use the NZ NSHM 2022 "modified sigma" model, True by
             default as in the logic tree (Bradley et al. 2024) and
             `oq_wrapper`. Only for models with `modified_sigma`.
+        region : str, optional
+            Region code, one of `regions`, `default_region` by default. Only
+            for models with `regions`.
         **options : bool
             Model `options`, e.g. ``extrapolate`` for ZA_06.
 
@@ -128,15 +169,16 @@ class Model:
         xr.Dataset
             Variables ``ln_mean`` (natural-log space), ``std_total``,
             ``std_inter`` and ``std_intra`` over `rupture_df`'s index (plus
-            ``period`` or ``frequency``), with the model settings as
-            attributes. See `gm_models.utils.evaluate_ims`.
+            ``period`` or ``frequency``), with the model settings (including
+            the region) as attributes. See `gm_models.utils.evaluate_ims`.
 
         Raises
         ------
         ValueError
             If `tect_type` is unsupported, an argument does not apply to the
-            model, `rupture_df` is missing columns or fails `check`, or the
-            model rejects `im`, `periods` or `frequencies`.
+            model, `region` is not one of `regions`, `rupture_df` is missing
+            columns or fails `check`, or the model rejects `im`, `periods`,
+            `frequencies` or the combination of region and epistemic branch.
         """
         if tect_type not in self.inputs:
             raise ValueError(f"{self.name} does not support tectonic type {tect_type}")
@@ -146,14 +188,21 @@ class Model:
             raise ValueError(f"{self.name} has no epistemic branches")
         if not self.modified_sigma and modified_sigma is not None:
             raise ValueError(f"{self.name} has no modified sigma model")
+        if self.regions is None and region is not None:
+            raise ValueError(f"{self.name} has no regions")
+        region = region or self.default_region
+        if self.regions is not None and region not in self.regions:
+            raise ValueError(
+                f"{self.name} has no region {region!r}, expected one of"
+                f" {list(self.regions)}"
+            )
         if self.check is not None:
             self.check(rupture_df)
 
         ctor = self.inputs[tect_type]
         columns = inspect.signature(ctor).parameters.keys()
-        utils.validate_columns(
-            rupture_df, columns - self.fixed.keys() - _DEFAULTS.keys()
-        )
+        optional = _DEFAULTS.keys() - self.region_columns.get(region or "", set())
+        utils.validate_columns(rupture_df, columns - self.fixed.keys() - optional)
         inputs = ctor(
             *(
                 np.full(len(rupture_df), self.fixed[name])
@@ -173,6 +222,10 @@ class Model:
             "model": self.name,
             "tect_type": str(tect_type),
         }
+        core_options: dict[str, object] = {}
+        if self.regions is not None and region is not None:
+            core_options["region"] = self.regions[region]
+            attrs["region"] = region
         if self.epistemic is not None:
             epistemic_branch = epistemic_branch or EpistemicBranch.CENTRAL
             args.append(self.epistemic[epistemic_branch])
@@ -183,8 +236,9 @@ class Model:
             attrs["modified_sigma"] = int(modified_sigma)
         options = {**self.options, **options}
         attrs |= {key: int(value) for key, value in options.items()}
+        core_options |= options
         return utils.evaluate_ims(
-            lambda core_im: self.core(inputs, core_im, *args, **options),
+            lambda core_im: self.core(inputs, core_im, *args, **core_options),
             rupture_df.index,
             im,
             periods,
@@ -208,8 +262,21 @@ def _reject_aftershocks(rupture_df: pd.DataFrame) -> None:
         raise ValueError("ASK_14 aftershock scaling is not supported")
 
 
-# NZ NSHM2022 modification of Kuehn et al. (2020), global (GLO) region: backarc
-# term, modified sigma, epistemic branches.
+# Kuehn et al. (2020) regions, OpenQuake's codes. CAS and JPN have a Z2.5 basin
+# term, NZL and TWN a Z1.0 one. The Seattle basin (SEA) is not implemented.
+K20_REGIONS = {
+    "GLO": _core.K20Region.Glo,
+    "USA-AK": _core.K20Region.UsaAk,
+    "CAS": _core.K20Region.Cas,
+    "CAM": _core.K20Region.Cam,
+    "JPN": _core.K20Region.Jpn,
+    "NZL": _core.K20Region.Nzl,
+    "SAM": _core.K20Region.Sam,
+    "TWN": _core.K20Region.Twn,
+}
+# NZ NSHM2022 modification of Kuehn et al. (2020), global (GLO) region by
+# default: backarc term, modified sigma, epistemic branches (GLO only, the one
+# sigma_mu table embedded).
 K_20 = Model(
     "K_20",
     _core.k20,
@@ -219,11 +286,23 @@ K_20 = Model(
     },
     epistemic=SIGMA_MU_EPSILON,
     modified_sigma=True,
-    # No basin term in the global region: NaN depths are ignored.
-    fixed={"z1pt0": np.nan},
+    # The NZ NSHM2022 class has no basin term in any region: NaN depths are
+    # ignored.
+    fixed={"z1pt0": np.nan, "z2pt5": np.nan},
+    regions=K20_REGIONS,
+    default_region="GLO",
 )
-# Kuehn et al. (2020) with the New Zealand regional coefficients and basin term.
-K_20_NZ = Model("K_20_NZ", _core.k20_nz, K_20.inputs, fixed={"backarc": False})
+# Kuehn et al. (2020) with regional coefficients and basin term, New Zealand
+# (NZL) by default.
+K_20_NZ = Model(
+    "K_20_NZ",
+    _core.k20_base,
+    K_20.inputs,
+    fixed={"backarc": False},
+    regions=K20_REGIONS,
+    default_region="NZL",
+    region_columns={"CAS": frozenset({"z2pt5"}), "JPN": frozenset({"z2pt5"})},
+)
 # Parker et al. (2020) NGA-Subduction global model, no regional adjustments.
 P_20 = Model(
     "P_20",
@@ -287,12 +366,20 @@ ASK_14 = Model(
     epistemic=SIGMA_MU_EPSILON,
     check=_reject_aftershocks,
 )
-# Boore, Stewart, Seyhan and Atkinson (2014), global model without basin term.
+# Boore, Stewart, Seyhan and Atkinson (2014) without basin term, global
+# anelastic attenuation by default. The other regions are the paper's Dc3
+# regions: China and Turkey, Italy and Japan.
 BSSA_14 = Model(
     "BSSA_14",
     _core.bssa14,
     dict.fromkeys(_CRUSTAL, _core.Bssa14Inputs),
     epistemic=SIGMA_MU_EPSILON,
+    regions={
+        "GLO": _core.Bssa14Region.Global,
+        "CHN_TUR": _core.Bssa14Region.ChinaTurkey,
+        "ITA_JPN": _core.Bssa14Region.ItalyJapan,
+    },
+    default_region="GLO",
 )
 # Chiou and Youngs (2014), default OpenQuake configuration (California region,
 # hanging-wall term on).
