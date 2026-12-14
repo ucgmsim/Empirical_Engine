@@ -1,5 +1,7 @@
 """Type stubs for the compiled `gm_models._core` Rust extension."""
 
+from enum import Enum
+
 import numpy as np
 import numpy.typing as npt
 
@@ -111,7 +113,7 @@ class P20Inputs:
 def p20(inputs: P20Inputs, im: IM) -> GMMResult: ...
 
 class K20Inputs:
-    """K20 input columns, one value per rupture-site pair (z1pt0 in metres)."""
+    """K20 input columns, one value per rupture-site pair (z1pt0 in metres, z2pt5 in km)."""
 
     @staticmethod
     def interface(
@@ -120,6 +122,7 @@ class K20Inputs:
         vs30: npt.NDArray[np.float64],
         ztor: npt.NDArray[np.float64],
         z1pt0: npt.NDArray[np.float64],
+        z2pt5: npt.NDArray[np.float64],
     ) -> K20Inputs:
         """Subduction interface inputs."""
 
@@ -130,17 +133,32 @@ class K20Inputs:
         vs30: npt.NDArray[np.float64],
         ztor: npt.NDArray[np.float64],
         z1pt0: npt.NDArray[np.float64],
+        z2pt5: npt.NDArray[np.float64],
         backarc: npt.NDArray[np.bool_],
     ) -> K20Inputs:
         """Subduction slab inputs."""
+
+class K20Region(Enum):
+    """Kuehn et al. (2020) region."""
+
+    Glo = ...
+    UsaAk = ...
+    Cas = ...
+    Cam = ...
+    Jpn = ...
+    Nzl = ...
+    Sam = ...
+    Twn = ...
 
 def k20(
     inputs: K20Inputs,
     im: IM,
     sigma_mu_epsilon: float,
     modified_sigma: bool,
+    *,
+    region: K20Region,
 ) -> GMMResult: ...
-def k20_nz(inputs: K20Inputs, im: IM) -> GMMResult: ...
+def k20_base(inputs: K20Inputs, im: IM, *, region: K20Region) -> GMMResult: ...
 
 class AG20Inputs:
     """AG20 input columns, one value per rupture-site pair."""
@@ -166,12 +184,12 @@ class AG20Inputs:
 def ag20(inputs: AG20Inputs, im: IM, sigma_mu_epsilon: float) -> GMMResult: ...
 def ag20_nz(inputs: AG20Inputs, im: IM) -> GMMResult: ...
 
-class Branch:
+class Branch(Enum):
     """Epistemic mean branch."""
 
-    Lower: Branch
-    Central: Branch
-    Upper: Branch
+    Lower = ...
+    Central = ...
+    Upper = ...
 
 class A22Inputs:
     """A22 input columns, one value per rupture-site pair."""
@@ -264,10 +282,20 @@ def ask14(
     im: IM,
     sigma_mu_epsilon: float,
 ) -> GMMResult: ...
+
+class Bssa14Region(Enum):
+    """Boore et al. (2014) anelastic attenuation (Dc3) region."""
+
+    Global = ...
+    ChinaTurkey = ...
+    ItalyJapan = ...
+
 def bssa14(
     inputs: Bssa14Inputs,
     im: IM,
     sigma_mu_epsilon: float,
+    *,
+    region: Bssa14Region,
 ) -> GMMResult: ...
 
 class CY14Inputs:

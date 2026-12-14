@@ -6,12 +6,19 @@ from . import _core
 
 
 class TectType(StrEnum):
-    """Tectonic type."""
+    """Tectonic type.
+
+    The values are stored as text by other packages (e.g. the ``tect_type``
+    column of ``imdb``), so a value must never change. ``STABLE_CONTINENTAL``
+    (stable continental regions, OpenQuake's "Stable Shallow Crust") has no
+    model yet: every `gm_models.Model` rejects it.
+    """
 
     ACTIVE_SHALLOW = "ACTIVE_SHALLOW"
     VOLCANIC = "VOLCANIC"
     SUBDUCTION_INTERFACE = "SUBDUCTION_INTERFACE"
     SUBDUCTION_SLAB = "SUBDUCTION_SLAB"
+    STABLE_CONTINENTAL = "STABLE_CONTINENTAL"
 
 
 class EpistemicBranch(StrEnum):
@@ -29,6 +36,14 @@ SIGMA_MU_EPSILON = {
     EpistemicBranch.LOWER: -1.2815,
     EpistemicBranch.CENTRAL: 0.0,
     EpistemicBranch.UPPER: 1.2815,
+}
+
+# Weight of each epistemic branch in the NZ NSHM 2022 logic tree (Bradley et
+# al. 2024), the default of `gm_models.LogicTree.epistemic_weights`.
+EPISTEMIC_WEIGHTS = {
+    EpistemicBranch.LOWER: 0.3,
+    EpistemicBranch.CENTRAL: 0.4,
+    EpistemicBranch.UPPER: 0.3,
 }
 
 # Epistemic branch -> Rust branch, for the models with asymmetric branches
