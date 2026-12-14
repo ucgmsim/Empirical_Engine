@@ -110,12 +110,15 @@ def test_k20_epistemic_branches_are_global_only() -> None:
 
 def test_model_checks_its_region_fields() -> None:
     with pytest.raises(ValueError, match="default_region"):
-        gmm.Model("X", gmm.K_20.core, gmm.K_20.inputs, regions={"GLO": None})
+        gmm.Model(
+            "X", gmm.K_20.core, gmm.K_20.inputs, gmm.K_20.ims, regions={"GLO": None}
+        )
     with pytest.raises(ValueError, match="has no regions \\['NZL'\\]"):
         gmm.Model(
             "X",
             gmm.K_20.core,
             gmm.K_20.inputs,
+            gmm.K_20.ims,
             regions={"GLO": None},
             default_region="GLO",
             region_columns={"NZL": frozenset({"z1pt0"})},

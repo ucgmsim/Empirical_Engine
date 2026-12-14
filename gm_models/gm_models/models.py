@@ -70,6 +70,9 @@ class Model:
     inputs : Mapping[TectType, Callable[..., object]]
         Rust inputs constructor per supported tectonic type, e.g.
         `_core.A18Inputs.slab`. Its parameter names are the columns it takes.
+    ims : frozenset[str]
+        Intensity measures `core` accepts, as `run` takes them (see
+        `gm_models.utils.evaluate_ims`).
     epistemic : Mapping[EpistemicBranch, object] or None
         `core`'s epistemic argument per branch (`SIGMA_MU_EPSILON` or
         `CORE_BRANCHES`), None if the model has no epistemic branches.
@@ -97,6 +100,7 @@ class Model:
     name: str
     core: Callable[..., _core.GMMResult]
     inputs: Mapping[TectType, Callable[..., object]]
+    ims: frozenset[str]
     epistemic: Mapping[EpistemicBranch, object] | None = None
     modified_sigma: bool = False
     options: Mapping[str, bool] = field(default_factory=dict)
@@ -126,6 +130,48 @@ class Model:
             )
         if unknown := self.region_columns.keys() - regions.keys():
             raise ValueError(f"{self.name} has no regions {sorted(unknown)}")
+
+    def check_tect_type(self, tect_type: TectType) -> None:
+        """Raise ``ValueError`` if the model does not support `tect_type`.
+
+        Parameters
+        ----------
+        tect_type : TectType
+            Tectonic type.
+        """
+        if tect_type not in self.inputs:
+            raise ValueError(f"{self.name} does not support tectonic type {tect_type}")
+
+    def resolve_region(self, region: str | None) -> str | None:
+        """Resolve a region code, `default_region` if `region` is None.
+
+        Parameters
+        ----------
+        region : str or None
+            Region code, one of `regions`, or None for `default_region`.
+
+        Returns
+        -------
+        str or None
+            The region code, None for a model without `regions`.
+
+        Raises
+        ------
+        ValueError
+            If `region` is given and is not one of `regions`.
+        """
+        if region is None:
+            return self.default_region
+        if self.regions is None:
+            raise ValueError(
+                f"{self.name} has no region {region!r} (it has no regions)"
+            )
+        if region not in self.regions:
+            raise ValueError(
+                f"{self.name} has no region {region!r}, expected one of"
+                f" {list(self.regions)}"
+            )
+        return region
 
     def run(
         self,
@@ -184,29 +230,21 @@ class Model:
             columns or fails `check`, or the model rejects `im`, `periods`,
             `frequencies` or the combination of region and epistemic branch.
         """
-        if tect_type not in self.inputs:
-            raise ValueError(f"{self.name} does not support tectonic type {tect_type}")
+        self.check_tect_type(tect_type)
         if unknown := options.keys() - self.options.keys():
             raise ValueError(f"{self.name} has no options {sorted(unknown)}")
         if self.epistemic is None and epistemic_branch is not None:
             raise ValueError(f"{self.name} has no epistemic branches")
         if not self.modified_sigma and modified_sigma is not None:
             raise ValueError(f"{self.name} has no modified sigma model")
-        if self.regions is None and region is not None:
-            raise ValueError(f"{self.name} has no regions")
-        region = region or self.default_region
-        if self.regions is not None and region not in self.regions:
-            raise ValueError(
-                f"{self.name} has no region {region!r}, expected one of"
-                f" {list(self.regions)}"
-            )
+        region = self.resolve_region(region)
         if self.check is not None:
             self.check(rupture_df)
 
         ctor = self.inputs[tect_type]
         columns = inspect.signature(ctor).parameters.keys()
         defaults = {**_DEFAULTS, **self.defaults}
-        optional = defaults.keys() - self.region_columns.get(region or "", set())
+        optional = defaults.keys() - self.region_columns.get(region or "", frozenset())
         utils.validate_columns(rupture_df, columns - self.fixed.keys() - optional)
         inputs = ctor(
             *(
@@ -254,6 +292,11 @@ class Model:
 
 _CRUSTAL = (TectType.ACTIVE_SHALLOW, TectType.VOLCANIC)
 
+# Intensity measures the models accept.
+_PGA_SA = frozenset({"PGA", "pSA"})
+_PGA_PGV_SA = _PGA_SA | {"PGV"}
+_PGA_PGV_SA_CAV = _PGA_PGV_SA | {"CAV"}
+
 
 def _reject_aftershocks(rupture_df: pd.DataFrame) -> None:
     """Raise ``ValueError`` if `rupture_df` flags aftershocks (ASK_14 has no aftershock term).
@@ -289,6 +332,7 @@ K_20 = Model(
         TectType.SUBDUCTION_INTERFACE: _core.K20Inputs.interface,
         TectType.SUBDUCTION_SLAB: _core.K20Inputs.slab,
     },
+    _PGA_PGV_SA,
     epistemic=SIGMA_MU_EPSILON,
     modified_sigma=True,
     # The NZ NSHM2022 class has no basin term in any region: NaN depths are
@@ -303,6 +347,7 @@ K_20_NZ = Model(
     "K_20_NZ",
     _core.k20_base,
     K_20.inputs,
+    _PGA_PGV_SA,
     fixed={"backarc": False},
     regions=K20_REGIONS,
     default_region="NZL",
@@ -318,6 +363,7 @@ P_20 = Model(
         TectType.SUBDUCTION_INTERFACE: _core.P20Inputs.interface,
         TectType.SUBDUCTION_SLAB: _core.P20Inputs.slab,
     },
+    _PGA_PGV_SA,
 )
 # NZ NSHM2022 modification of Parker et al. (2020), global (GLO) region.
 P_21 = Model(
@@ -327,6 +373,7 @@ P_21 = Model(
         TectType.SUBDUCTION_INTERFACE: _core.P21Inputs.interface,
         TectType.SUBDUCTION_SLAB: _core.P21Inputs.slab,
     },
+    _PGA_PGV_SA,
     epistemic=SIGMA_MU_EPSILON,
     modified_sigma=True,
 )
@@ -339,11 +386,14 @@ AG_20 = Model(
         TectType.SUBDUCTION_INTERFACE: _core.AG20Inputs.interface,
         TectType.SUBDUCTION_SLAB: _core.AG20Inputs.slab,
     },
+    _PGA_SA,
     epistemic=SIGMA_MU_EPSILON,
 )
 # Abrahamson and Gulerce (2020) with the New Zealand (NZL) regional
 # adjustment, no backarc term.
-AG_20_NZ = Model("AG_20_NZ", _core.ag20_nz, AG_20.inputs, fixed={"backarc": False})
+AG_20_NZ = Model(
+    "AG_20_NZ", _core.ag20_nz, AG_20.inputs, _PGA_SA, fixed={"backarc": False}
+)
 # Atkinson (2022) NZ NSHM backbone model. Volcanic uses the crustal model, as
 # in oq_wrapper.
 A_22 = Model(
@@ -354,6 +404,7 @@ A_22 = Model(
         TectType.SUBDUCTION_INTERFACE: _core.A22Inputs.interface,
         TectType.SUBDUCTION_SLAB: _core.A22Inputs.slab,
     },
+    _PGA_SA,
     epistemic=CORE_BRANCHES,
     modified_sigma=True,
 )
@@ -362,6 +413,7 @@ S_22 = Model(
     "S_22",
     _core.s22,
     dict.fromkeys(_CRUSTAL, _core.S22Inputs),
+    _PGA_SA,
     epistemic=CORE_BRANCHES,
 )
 # Abrahamson, Silva and Kamai (2014), default California model for mainshocks.
@@ -370,6 +422,7 @@ ASK_14 = Model(
     "ASK_14",
     _core.ask14,
     dict.fromkeys(_CRUSTAL, _core.Ask14Inputs),
+    _PGA_PGV_SA,
     epistemic=SIGMA_MU_EPSILON,
     check=_reject_aftershocks,
 )
@@ -380,6 +433,7 @@ BSSA_14 = Model(
     "BSSA_14",
     _core.bssa14,
     dict.fromkeys(_CRUSTAL, _core.Bssa14Inputs),
+    _PGA_PGV_SA,
     epistemic=SIGMA_MU_EPSILON,
     regions={
         "GLO": _core.Bssa14Region.Global,
@@ -394,6 +448,7 @@ CY_14 = Model(
     "CY_14",
     _core.cy14,
     dict.fromkeys(_CRUSTAL, _core.CY14Inputs),
+    _PGA_PGV_SA,
     epistemic=SIGMA_MU_EPSILON,
 )
 # Bradley (2013) NZ model, `Bradley2013` (active shallow) and `Bradley2013Volc`
@@ -405,6 +460,7 @@ Br_13 = Model(
         TectType.ACTIVE_SHALLOW: _core.Br13Inputs.crust,
         TectType.VOLCANIC: _core.Br13Inputs.volcanic,
     },
+    _PGA_SA,
     epistemic=SIGMA_MU_EPSILON,
 )
 # Campbell and Bozorgnia (2014), rupture width always estimated (Eq. 39).
@@ -412,10 +468,13 @@ CB_14 = Model(
     "CB_14",
     _core.cb14,
     dict.fromkeys(_CRUSTAL, _core.CB14Inputs),
+    _PGA_PGV_SA_CAV,
     epistemic=SIGMA_MU_EPSILON,
 )
 # Campbell and Bozorgnia (2008) with the 2010 CAV model.
-CB_10 = Model("CB_10", _core.cb10, {TectType.ACTIVE_SHALLOW: _core.CB10Inputs})
+CB_10 = Model(
+    "CB_10", _core.cb10, {TectType.ACTIVE_SHALLOW: _core.CB10Inputs}, _PGA_PGV_SA_CAV
+)
 # Zhao et al. (2006). `extrapolate` is oq_wrapper's constant-displacement
 # extrapolation above 5 s.
 ZA_06 = Model(
@@ -426,6 +485,7 @@ ZA_06 = Model(
         TectType.SUBDUCTION_INTERFACE: _core.Za06Inputs.interface,
         TectType.SUBDUCTION_SLAB: _core.Za06Inputs.slab,
     },
+    _PGA_SA,
     options={"extrapolate": False},
 )
 # Abrahamson et al. (2018) BC Hydro update (Cascadia adjustment, central branch).
@@ -436,6 +496,7 @@ A_18 = Model(
         TectType.SUBDUCTION_INTERFACE: _core.A18Inputs.interface,
         TectType.SUBDUCTION_SLAB: _core.A18Inputs.slab,
     },
+    _PGA_SA,
 )
 # BC Hydro (Abrahamson et al. 2016) with the ESHM20 theta6 calibration and the
 # "Step" forearc/backarc taper. ``xvf`` (signed distance to the volcanic front
@@ -448,8 +509,16 @@ BCH_16 = Model(
         TectType.SUBDUCTION_INTERFACE: _core.Bch16Inputs.interface,
         TectType.SUBDUCTION_SLAB: _core.Bch16Inputs.slab,
     },
+    _PGA_SA,
 )
 # Afshari and Stewart (2016) significant durations (Ds575, Ds595, Ds2080).
-AS_16 = Model("AS_16", _core.as16, {TectType.ACTIVE_SHALLOW: _core.AS16Inputs})
+AS_16 = Model(
+    "AS_16",
+    _core.as16,
+    {TectType.ACTIVE_SHALLOW: _core.AS16Inputs},
+    frozenset({"Ds575", "Ds595", "Ds2080"}),
+)
 # Bayless and Abrahamson (2018) effective amplitude spectrum (EAS only).
-BA_18 = Model("BA_18", _core.ba18, {TectType.ACTIVE_SHALLOW: _core.BA18Inputs})
+BA_18 = Model(
+    "BA_18", _core.ba18, {TectType.ACTIVE_SHALLOW: _core.BA18Inputs}, frozenset({"EAS"})
+)

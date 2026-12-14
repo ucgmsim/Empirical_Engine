@@ -73,8 +73,10 @@ def test_runs_a_tree_defined_here() -> None:
 
 def test_nshm2022_is_a_logic_tree() -> None:
     assert gmm.LOGIC_TREES["NSHM2022"] is gmm.NSHM2022
-    with pytest.raises(ValueError, match="only defines \\['pSA'\\], not PGA"):
-        gmm.run_nshm2022(INTERFACE, RUPTURES, "PGA", PERIODS)
+    # A_22, S_22 and AG_20 have no PGV.
+    assert gmm.NSHM2022.ims == {"PGA", "pSA"}
+    with pytest.raises(ValueError, match="only defines \\['PGA', 'pSA'\\], not PGV"):
+        gmm.run_nshm2022(INTERFACE, RUPTURES, "PGV", PERIODS)
     with pytest.raises(ValueError, match="does not support tectonic type"):
         gmm.NSHM2022.run(
             gmm.constants.TectType.STABLE_CONTINENTAL, RUPTURES, "pSA", PERIODS

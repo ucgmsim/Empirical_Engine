@@ -38,6 +38,14 @@ SIGMA_MU_EPSILON = {
     EpistemicBranch.UPPER: 1.2815,
 }
 
+# Weight of each epistemic branch in the NZ NSHM 2022 logic tree (Bradley et
+# al. 2024), the default of `gm_models.LogicTree.epistemic_weights`.
+EPISTEMIC_WEIGHTS = {
+    EpistemicBranch.LOWER: 0.3,
+    EpistemicBranch.CENTRAL: 0.4,
+    EpistemicBranch.UPPER: 0.3,
+}
+
 # Epistemic branch -> Rust branch, for the models with asymmetric branches
 # (A_22, S_22) rather than `sigma_mu_epsilon`.
 CORE_BRANCHES = {

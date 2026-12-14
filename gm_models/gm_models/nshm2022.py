@@ -29,11 +29,7 @@ from .models import (
     Model,
 )
 
-BRANCH_WEIGHTS = {
-    constants.EpistemicBranch.LOWER: 0.3,
-    constants.EpistemicBranch.CENTRAL: 0.4,
-    constants.EpistemicBranch.UPPER: 0.3,
-}
+BRANCH_WEIGHTS = constants.EPISTEMIC_WEIGHTS
 
 # Crustal: A_22 and S_22, plus the four NGA-West2 models and Br_13 sharing 0.33.
 _CRUSTAL_MODELS = {
@@ -68,7 +64,6 @@ NSHM2022 = LogicTree(
         for tect_type, models in MODELS.items()
     },
     BRANCH_WEIGHTS,
-    ims=frozenset({"pSA"}),
 )
 
 
@@ -88,7 +83,7 @@ def run_nshm2022(
         Rupture/site dataframe, with the columns every model of `tect_type`
         needs (the parameters of its inputs constructors, see `Model`).
     im : str
-        Intensity measure, only ``"pSA"`` (the logic tree defines no other).
+        Intensity measure, one of `NSHM2022.ims`.
     periods : Sequence[float] or np.ndarray
         Periods to compute.
 

@@ -9,12 +9,13 @@ NZ NSHM 2022 logic tree (`gm_models.nshm2022.NSHM2022`) is one instance.
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 
 import numpy as np
 import pandas as pd
 import xarray as xr
 
-from .constants import EpistemicBranch, TectType
+from .constants import EPISTEMIC_WEIGHTS, EpistemicBranch, TectType
 from .models import Model
 
 
@@ -41,6 +42,11 @@ class ModelBranch:
     region: str | None = None
     label: str | None = None
 
+    @property
+    def name(self) -> str:
+        """The branch's ``model`` coordinate: `label`, or `model`'s name."""
+        return self.label or self.model.name
+
 
 @dataclass(frozen=True)
 class LogicTree:
@@ -57,21 +63,21 @@ class LogicTree:
         Weight of each epistemic branch of a model that has them (summing to
         1). A model without epistemic branches is one branch, labelled
         ``CENTRAL``, with the whole model weight.
-    ims : frozenset[str] or None
-        Intensity measures the tree is defined for, None for any that its
-        models accept.
     """
 
     name: str
     models: Mapping[TectType, Sequence[ModelBranch]]
     epistemic_weights: Mapping[EpistemicBranch, float] = field(
-        default_factory=lambda: {
-            EpistemicBranch.LOWER: 0.3,
-            EpistemicBranch.CENTRAL: 0.4,
-            EpistemicBranch.UPPER: 0.3,
-        }
+        default_factory=lambda: dict(EPISTEMIC_WEIGHTS)
     )
-    ims: frozenset[str] | None = None
+
+    @cached_property
+    def ims(self) -> frozenset[str]:
+        """Intensity measures the tree is defined for: those every model accepts."""
+        ims = [
+            branch.model.ims for branches in self.models.values() for branch in branches
+        ]
+        return frozenset.intersection(*ims) if ims else frozenset()
 
     def __post_init__(self) -> None:
         """Check the weights, labels, tectonic types and regions.
@@ -87,21 +93,15 @@ class LogicTree:
         for tect_type, branches in self.models.items():
             if not math.isclose(sum(branch.weight for branch in branches), 1):
                 raise ValueError(f"{self.name}: {tect_type} weights do not sum to 1")
-            names = [branch.label or branch.model.name for branch in branches]
+            names = [branch.name for branch in branches]
             if len(set(names)) != len(names):
                 raise ValueError(f"{self.name}: {tect_type} has duplicate labels")
             for branch in branches:
-                model = branch.model
-                if tect_type not in model.inputs:
-                    raise ValueError(
-                        f"{self.name}: {model.name} does not support {tect_type}"
-                    )
-                if branch.region is not None and branch.region not in (
-                    model.regions or {}
-                ):
-                    raise ValueError(
-                        f"{self.name}: {model.name} has no region {branch.region!r}"
-                    )
+                try:
+                    branch.model.check_tect_type(tect_type)
+                    branch.model.resolve_region(branch.region)
+                except ValueError as e:
+                    raise ValueError(f"{self.name}: {e}") from e
 
     def run(
         self,
@@ -151,24 +151,26 @@ class LogicTree:
             If `im` is not one of `ims`, `tect_type` is not in the tree, or a
             model rejects `rupture_df`, `periods` or `frequencies`.
         """
-        if self.ims is not None and im not in self.ims:
+        if im not in self.ims:
             raise ValueError(
                 f"The {self.name} logic tree only defines {sorted(self.ims)}, not {im}"
             )
         if tect_type not in self.models:
             raise ValueError(f"{self.name} does not support tectonic type {tect_type}")
-        branches = [
-            (branch, epistemic_branch, branch.weight * weight)
-            for branch in self.models[tect_type]
+        runs = []
+        coords: dict[str, list[object]] = {
+            "model": [],
+            "epistemic_branch": [],
+            "region": [],
+            "weight": [],
+        }
+        for branch in self.models[tect_type]:
             for epistemic_branch, weight in (
                 self.epistemic_weights.items()
                 if branch.model.epistemic is not None
                 else [(None, 1.0)]
-            )
-        ]
-        ds = (
-            xr.concat(
-                [
+            ):
+                runs.append(
                     branch.model.run(
                         tect_type,
                         rupture_df,
@@ -178,32 +180,20 @@ class LogicTree:
                         epistemic_branch=epistemic_branch,
                         region=branch.region,
                     )[["ln_mean", "std_total"]]
-                    for branch, epistemic_branch, _ in branches
-                ],
-                dim="branch",
-                combine_attrs="drop",
-            )
+                )
+                coords["model"].append(branch.name)
+                coords["epistemic_branch"].append(
+                    str(epistemic_branch or EpistemicBranch.CENTRAL)
+                )
+                # "" for a model without regions.
+                coords["region"].append(
+                    branch.model.resolve_region(branch.region) or ""
+                )
+                coords["weight"].append(branch.weight * weight)
+        ds = (
+            xr.concat(runs, dim="branch", combine_attrs="drop")
             .assign_coords(
-                model=(
-                    "branch",
-                    [branch.label or branch.model.name for branch, _, _ in branches],
-                ),
-                epistemic_branch=(
-                    "branch",
-                    [
-                        str(epistemic_branch or EpistemicBranch.CENTRAL)
-                        for _, epistemic_branch, _ in branches
-                    ],
-                ),
-                region=(
-                    "branch",
-                    # "" for a model without regions.
-                    [
-                        branch.region or branch.model.default_region or ""
-                        for branch, _, _ in branches
-                    ],
-                ),
-                weight=("branch", [weight for _, _, weight in branches]),
+                {name: ("branch", values) for name, values in coords.items()}
             )
             .set_xindex(["model", "epistemic_branch"])
         )

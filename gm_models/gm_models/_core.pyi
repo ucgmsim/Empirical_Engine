@@ -1,5 +1,7 @@
 """Type stubs for the compiled `gm_models._core` Rust extension."""
 
+from enum import Enum
+
 import numpy as np
 import numpy.typing as npt
 
@@ -136,17 +138,17 @@ class K20Inputs:
     ) -> K20Inputs:
         """Subduction slab inputs."""
 
-class K20Region:
+class K20Region(Enum):
     """Kuehn et al. (2020) region."""
 
-    Glo: K20Region
-    UsaAk: K20Region
-    Cas: K20Region
-    Cam: K20Region
-    Jpn: K20Region
-    Nzl: K20Region
-    Sam: K20Region
-    Twn: K20Region
+    Glo = ...
+    UsaAk = ...
+    Cas = ...
+    Cam = ...
+    Jpn = ...
+    Nzl = ...
+    Sam = ...
+    Twn = ...
 
 def k20(
     inputs: K20Inputs,
@@ -182,12 +184,12 @@ class AG20Inputs:
 def ag20(inputs: AG20Inputs, im: IM, sigma_mu_epsilon: float) -> GMMResult: ...
 def ag20_nz(inputs: AG20Inputs, im: IM) -> GMMResult: ...
 
-class Branch:
+class Branch(Enum):
     """Epistemic mean branch."""
 
-    Lower: Branch
-    Central: Branch
-    Upper: Branch
+    Lower = ...
+    Central = ...
+    Upper = ...
 
 class A22Inputs:
     """A22 input columns, one value per rupture-site pair."""
@@ -281,12 +283,12 @@ def ask14(
     sigma_mu_epsilon: float,
 ) -> GMMResult: ...
 
-class Bssa14Region:
+class Bssa14Region(Enum):
     """Boore et al. (2014) anelastic attenuation (Dc3) region."""
 
-    Global: Bssa14Region
-    ChinaTurkey: Bssa14Region
-    ItalyJapan: Bssa14Region
+    Global = ...
+    ChinaTurkey = ...
+    ItalyJapan = ...
 
 def bssa14(
     inputs: Bssa14Inputs,

@@ -267,13 +267,14 @@ fn basin_term(c: &Coeffs, region: Region, row: &K20Row) -> f64 {
         Region::Jpn => (c.c_11_ja, c.c_12_ja, &C_Z_JPN, row.z2pt5, 1000.0),
         Region::Glo | Region::UsaAk | Region::Cam | Region::Sam => return 0.0,
     };
+    let ln_z_ref = ln_z_ref(c_z, row.vs30);
     let z = if depth == -999.0 {
-        ln_z_ref(c_z, row.vs30).exp()
+        ln_z_ref.exp()
     } else {
         depth * to_m
     };
     if z > 0.0 {
-        c11 + c12 * (z.ln() - ln_z_ref(c_z, row.vs30))
+        c11 + c12 * (z.ln() - ln_z_ref)
     } else {
         0.0
     }
@@ -457,7 +458,14 @@ impl GMM for K20 {
     /// Region, `sigma_mu_epsilon` and `modified_sigma`.
     type Params = (Region, f64, bool);
 
-    fn coeffs(im: IM, _: Self::Params) -> Result<Coeffs, GMMError> {
+    /// A nonzero `sigma_mu_epsilon` is an error for any region but
+    /// [`Region::Glo`], which is the only `sigma_mu` table embedded.
+    fn coeffs(im: IM, (region, sigma_mu_epsilon, _): Self::Params) -> Result<Coeffs, GMMError> {
+        if sigma_mu_epsilon != 0.0 && region != Region::Glo {
+            return Err(GMMError::Unsupported(format!(
+                "sigma_mu_epsilon is only supported for the global region, not {region:?}"
+            )));
+        }
         Coeffs::for_im(im)
     }
 
@@ -515,8 +523,8 @@ pub fn k20_base(
 /// whatever the region, and the basin term applies to the basin regions
 /// whenever their depth (`z1pt0` or `z2pt5`) is not NaN. `modified_sigma` is
 /// the NZ NSHM2022 model, the default being the original `sqrt(tau^2 + phi^2)`.
-/// A nonzero `sigma_mu_epsilon` is an error for any region but
-/// [`Region::Glo`], which is the only `sigma_mu` table embedded.
+/// `sigma_mu_epsilon` must be 0 for any region but [`Region::Glo`] (checked by
+/// [`K20::coeffs`]).
 pub fn compute(
     im: IM,
     c: &Coeffs,
@@ -525,11 +533,6 @@ pub fn compute(
     sigma_mu_epsilon: f64,
     modified_sigma: bool,
 ) -> Result<MeanStd, GMMError> {
-    if sigma_mu_epsilon != 0.0 && region != Region::Glo {
-        return Err(GMMError::Unsupported(format!(
-            "sigma_mu_epsilon is only supported for the global region, not {region:?}"
-        )));
-    }
     let c_pga = &PGA_COEFFS;
     let m_b = magnitude_break(region)[usize::from(row.slab)];
     // The per-IM break shift of interface events in Japan and South America.
@@ -794,19 +797,9 @@ mod proptests {
 
     #[test]
     fn sigma_mu_is_global_only() {
-        let row = K20Row {
-            slab: false,
-            mag: 7.0,
-            rrup: 50.0,
-            vs30: 400.0,
-            ztor: 10.0,
-            z1pt0: f64::NAN,
-            z2pt5: f64::NAN,
-            backarc: false,
-        };
-        let c = Coeffs::for_im(IM::PGA {}).unwrap();
-        assert!(compute(IM::PGA {}, &c, &row, Region::Glo, 1.0, false).is_ok());
-        assert!(compute(IM::PGA {}, &c, &row, Region::Sam, 1.0, false).is_err());
+        assert!(K20::coeffs(IM::PGA {}, (Region::Glo, 1.0, false)).is_ok());
+        assert!(K20::coeffs(IM::PGA {}, (Region::Sam, 1.0, false)).is_err());
+        assert!(K20::coeffs(IM::PGA {}, (Region::Sam, 0.0, false)).is_ok());
     }
 
     #[test]

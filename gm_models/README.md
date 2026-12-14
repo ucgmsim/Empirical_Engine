@@ -59,7 +59,7 @@ Models with regional terms in their publication but no `region=` yet: P_20 and P
 
 A `gmm.LogicTree` holds, per tectonic type, weighted models (`gmm.ModelBranch(model, weight, region=None, label=None)`) and the weights of the epistemic branches. `LogicTree.run` runs every branch and combines them as a mixture, as `oq_wrapper.run_gmm_logic_tree` does. It returns the combined `ln_mean` and `std_total`, plus every branch's values along a `branch` dimension (coordinates `model`, the branch label, and `epistemic_branch`, both indexed, then `region` and `weight`).
 
-`gmm.NSHM2022` is the NZ NSHM 2022 GMCM logic tree (Bradley et al. 2024, pSA only), with the same models, weights and mixture combination as `oq_wrapper.run_gmm_logic_tree`, and `gmm.run_nshm2022` runs it. `gmm.LOGIC_TREES` holds the logic trees by name; NSHM2022 is the only one.
+`gmm.NSHM2022` is the NZ NSHM 2022 GMCM logic tree (Bradley et al. 2024), for the IMs all its models accept (`gmm.NSHM2022.ims`: PGA and pSA), with the same models, weights and mixture combination as `oq_wrapper.run_gmm_logic_tree`, and `gmm.run_nshm2022` runs it. `gmm.LOGIC_TREES` holds the logic trees by name; NSHM2022 is the only one.
 
 ## Examples
 
