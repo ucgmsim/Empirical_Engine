@@ -44,7 +44,13 @@ class ModelBranch:
 
     @property
     def name(self) -> str:
-        """The branch's ``model`` coordinate: `label`, or `model`'s name."""
+        """The branch's ``model`` coordinate.
+
+        Returns
+        -------
+        str
+            `label`, or `model`'s name if None.
+        """
         return self.label or self.model.name
 
 
@@ -73,7 +79,13 @@ class LogicTree:
 
     @cached_property
     def ims(self) -> frozenset[str]:
-        """Intensity measures the tree is defined for: those every model accepts."""
+        """Intensity measures the tree is defined for.
+
+        Returns
+        -------
+        frozenset[str]
+            The IMs every model of the tree accepts (`Model.ims`).
+        """
         ims = [
             branch.model.ims for branches in self.models.values() for branch in branches
         ]
