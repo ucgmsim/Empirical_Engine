@@ -1,6 +1,7 @@
 """Native (Rust) reimplementations of empirical ground motion models."""
 
 from . import constants
+from ._core import IM, GMMResult
 from .models import (
     A_18,
     A_22,
@@ -38,6 +39,7 @@ __all__ = [
     "CB_10",
     "CB_14",
     "CY_14",
+    "IM",
     "K_20",
     "K_20_NZ",
     "P_20",
@@ -45,6 +47,7 @@ __all__ = [
     "S_22",
     "ZA_06",
     "Br_13",
+    "GMMResult",
     "Model",
     "constants",
     "run_nshm2022",

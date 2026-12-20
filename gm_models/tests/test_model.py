@@ -1,4 +1,4 @@
-"""Argument handling shared by every model (`gm_models.Model.run`)."""
+"""Argument handling shared by every model (`gm_models.Model.run` and `evaluate_arrays`)."""
 
 import numpy as np
 import pandas as pd
@@ -35,3 +35,64 @@ def test_reports_missing_columns_and_unsupported_tect_types() -> None:
 def test_periods_may_be_a_numpy_array() -> None:
     ds = gmm.A_18.run(INTERFACE, RUPTURES, "pSA", np.array([0.1, 1.0]))
     assert ds["ln_mean"].shape == (2, 2)
+
+
+SLAB = gmm.constants.TectType.SUBDUCTION_SLAB
+SLAB_RUPTURES = RUPTURES.assign(
+    hypo_depth=[40.0, 80.0], backarc=[True, False], ztor=[30.0, 60.0], z1pt0=[0.1, 0.5]
+)
+
+
+@pytest.mark.parametrize(
+    ("model", "tect_type", "im", "periods", "kwargs"),
+    [
+        # Asymmetric epistemic branch and modified sigma.
+        (
+            gmm.A_22,
+            gmm.constants.TectType.ACTIVE_SHALLOW,
+            "pSA",
+            [0.1, 1.0],
+            {
+                "epistemic_branch": gmm.constants.EpistemicBranch.UPPER,
+                "modified_sigma": False,
+            },
+        ),
+        # Boolean input (backarc) and sigma_mu_epsilon branch.
+        (
+            gmm.P_21,
+            SLAB,
+            "PGA",
+            None,
+            {"epistemic_branch": gmm.constants.EpistemicBranch.LOWER},
+        ),
+        # Z1.0 in km, converted to metres.
+        (gmm.K_20_NZ, SLAB, "pSA", [0.5], {}),
+        # Model option.
+        (gmm.ZA_06, SLAB, "pSA", [1.0, 6.0], {"extrapolate": True}),
+    ],
+)
+def test_evaluate_arrays_matches_run(
+    model: gmm.Model,
+    tect_type: gmm.constants.TectType,
+    im: str,
+    periods: list | None,
+    kwargs: dict,
+) -> None:
+    ds = model.run(tect_type, SLAB_RUPTURES, im, periods, **kwargs)
+    inputs = {str(name): column.to_numpy() for name, column in SLAB_RUPTURES.items()}
+    for period in periods or [None]:
+        result = model.evaluate_arrays(
+            tect_type,
+            inputs,
+            gmm.IM.PGA() if period is None else gmm.IM.SA(period=period),
+            **kwargs,
+        )
+        expected = ds if period is None else ds.sel(period=period)
+        for var in ("ln_mean", "std_total", "std_inter", "std_intra"):
+            np.testing.assert_array_equal(getattr(result, var), expected[var].values)
+
+
+def test_evaluate_arrays_reports_missing_inputs() -> None:
+    inputs = {"mag": np.array([7.0]), "rrup": np.array([50.0])}
+    with pytest.raises(ValueError, match="missing required columns: \\['vs30'\\]"):
+        gmm.A_18.evaluate_arrays(INTERFACE, inputs, gmm.IM.PGA())

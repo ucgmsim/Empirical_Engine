@@ -14,6 +14,16 @@ ds = gmm.P_21.run(
 
 Every model is a `gmm.Model` (`gmm.P_21`, `gmm.ASK_14`, ...) whose `run` takes the tectonic type, a rupture/site dataframe (OpenQuake column names, Z1.0 in km, as for `oq_wrapper.run_gmm`) and the IM, and returns an `xarray.Dataset` (see below). Models with epistemic branches take `epistemic_branch=`, the NZ NSHM2022 ones `modified_sigma=`, and passing an argument a model does not have is an error.
 
+For callers that hold the inputs as arrays (e.g. a PSHA core), `Model.evaluate_arrays` takes a mapping of named 1-D arrays instead of the dataframe, and one IM, and returns a `gmm.GMMResult` with `ln_mean`, `std_total`, `std_inter` and `std_intra` arrays. It applies the same checks, defaults and Z1.0 (km) handling as `run`, which is a thin dataframe wrapper around it:
+
+```python
+result = gmm.P_21.evaluate_arrays(
+    gmm.constants.TectType.SUBDUCTION_INTERFACE,
+    {"mag": mag, "rrup": rrup, "vs30": vs30},
+    gmm.IM.SA(period=1.0),  # or gmm.IM.PGA(), gmm.IM.PGV(), ...
+)
+```
+
 The columns a model needs are the parameter names of its Rust inputs constructor for the tectonic type, e.g. `inspect.signature(gmm.P_21.inputs[TectType.SUBDUCTION_SLAB])`, and a missing one is reported by name. Optional columns: `vs30measured`, `is_aftershock` (default False) and `xvf` (default 0).
 
 ## Models
