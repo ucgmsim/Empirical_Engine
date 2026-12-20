@@ -229,7 +229,11 @@ fn chi2_median(k: f64) -> f64 {
     for _ in 0..100 {
         let step = (gamma_p(a, y) - 0.5) / ((-y + (a - 1.0) * y.ln() - ln_gamma(a)).exp());
         y -= step;
-        if step.abs() < 1e-15 * y {
+        // Rounding noise in `gamma_p` keeps the step near 1e-14 * y, so a
+        // tighter tolerance never stops and runs all 100 iterations. Newton
+        // converges quadratically: a step below 1e-12 * y leaves an error at
+        // the noise level (about 1e-14 relative to scipy).
+        if step.abs() < 1e-12 * y {
             break;
         }
     }
