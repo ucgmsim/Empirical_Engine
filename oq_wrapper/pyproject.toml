@@ -48,7 +48,12 @@ dev = ["ruff", "deptry", "ty"]
 # OQ >= 3.27 depends on the gdal Python bindings, which have no Linux wheels and need
 # a matching system libgdal (CI's apt libgdal is too old). Only OQ's secondary perils
 # module (openquake.sep) uses them, so drop gdal.
-override-dependencies = ["gdal; sys_platform == 'never'"]
+#
+# openquake-engine pins pyzmq==26.2.1, which has no Python 3.14 wheels, and its
+# sdist no longer builds (scikit-build-core >= 0.10 rejects its cmake.targets).
+# pyzmq >= 27 ships abi3 wheels that cover 3.14; OQ only uses the stable zmq
+# socket API, so take a newer pyzmq everywhere.
+override-dependencies = ["gdal; sys_platform == 'never'", "pyzmq>=27.1"]
 
 [tool.deptry]
 pep621_dev_dependency_groups = ["test", "dev", "types"]
