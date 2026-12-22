@@ -10,8 +10,11 @@ const P21_FIELDS: &[&str] = &[
 ];
 
 /// Columns of `data/k20_coefficients.csv` to generate fields for: the global
-/// and New Zealand columns only.
+/// columns and the regional c1, c6 (`c_6_2`, the one OpenQuake uses), c7 and
+/// basin (c11, c12) columns. The Seattle basin column `theta_11_Sea` and the
+/// attenuation sub-region columns (`c_6_x*`, `c_6_1`, `c_6_3`) are omitted.
 const K20_FIELDS: &[&str] = &[
+    "dm_b",
     "mu_c_1_if",
     "mu_c_1_slab",
     "c_2_if",
@@ -24,16 +27,46 @@ const K20_FIELDS: &[&str] = &[
     "mu_c_7",
     "c_9_if",
     "c_9_slab",
+    "c_1_if_reg_Al",
+    "c_1_if_reg_Ca",
+    "c_1_if_reg_CAM",
+    "c_1_if_reg_Ja",
     "c_1_if_reg_NZ",
+    "c_1_if_reg_SA",
+    "c_1_if_reg_Tw",
+    "c_1_slab_reg_Al",
+    "c_1_slab_reg_Ca",
+    "c_1_slab_reg_CAM",
+    "c_1_slab_reg_Ja",
     "c_1_slab_reg_NZ",
+    "c_1_slab_reg_SA",
+    "c_1_slab_reg_Tw",
+    "c_7_reg_Al",
+    "c_7_reg_Ca",
+    "c_7_reg_CAM",
+    "c_7_reg_Ja",
     "c_7_reg_NZ",
+    "c_7_reg_SA",
+    "c_7_reg_Tw",
+    "c_6_2_reg_Al",
+    "c_6_2_reg_Ca",
+    "c_6_2_reg_CAM",
+    "c_6_2_reg_Ja",
     "c_6_2_reg_NZ",
+    "c_6_2_reg_SA",
+    "c_6_2_reg_Tw",
     "dz_b_if",
     "dz_b_slab",
     "c_nft_1",
     "c_nft_2",
+    "c_11_Ca",
+    "c_12_Ca",
+    "c_11_Ja",
+    "c_12_Ja",
     "c_11_NZ",
     "c_12_NZ",
+    "c_11_Tw",
+    "c_12_Tw",
     "k1",
     "k2",
     "phi",
@@ -88,10 +121,37 @@ const ASK14_FIELDS: &[&str] = &[
 ];
 
 /// Columns of `data/bssa14_coefficients.csv` used by the `region="nobasin"`
-/// configuration (no `f6`/`f7` basin coefficients).
+/// configuration (no `f6`/`f7` basin coefficients). `Dc3` is the global
+/// anelastic attenuation adjustment (0), `Dc3_high_q` and `Dc3_low_q` the
+/// China/Turkey and Italy/Japan ones.
 const BSSA14_FIELDS: &[&str] = &[
-    "e0", "e1", "e2", "e3", "e4", "e5", "e6", "Mh", "c1", "c2", "c3", "h", "Dc3", "c", "Vc", "f4",
-    "f5", "R1", "R2", "DfR", "DfV", "f1", "f2", "tau1", "tau2",
+    "e0",
+    "e1",
+    "e2",
+    "e3",
+    "e4",
+    "e5",
+    "e6",
+    "Mh",
+    "c1",
+    "c2",
+    "c3",
+    "h",
+    "Dc3",
+    "Dc3_high_q",
+    "Dc3_low_q",
+    "c",
+    "Vc",
+    "f4",
+    "f5",
+    "R1",
+    "R2",
+    "DfR",
+    "DfV",
+    "f1",
+    "f2",
+    "tau1",
+    "tau2",
 ];
 
 /// Columns of `data/cy14_coefficients.csv` used by CY14 (the table's region,
@@ -404,9 +464,8 @@ fn main() {
         "data/k20_coefficients.csv",
         "k20_coefficients.rs",
         "K20 (Kuehn et al. 2020) coefficients, transcribed from\n\
-         `kuehn_2020_coeffs.csv` (global and New Zealand columns only: other\n\
-         regional columns are omitted since `oq_wrapper` only instantiates this\n\
-         model with `region=\"GLO\"` or `region=\"NZL\"`).",
+         `kuehn_2020_coeffs.csv` (global and regional columns; the Seattle basin\n\
+         and attenuation sub-region columns are omitted).",
         K20_FIELDS,
     );
     generate_coeffs(
@@ -446,7 +505,9 @@ fn main() {
         "bssa14_coefficients.rs",
         "BSSA14 (Boore et al. 2014) coefficients, transcribed from\n\
          `boore_2014.py`'s `COEFFS` table (basin columns `f6`/`f7` are omitted\n\
-         since `oq_wrapper` uses the default `region=\"nobasin\"`).",
+         since `oq_wrapper` uses the default `region=\"nobasin\"`). `Dc3_high_q`\n\
+         and `Dc3_low_q` are the `Dc3` columns of `BooreEtAl2014HighQ.COEFFS` and\n\
+         `BooreEtAl2014LowQ.COEFFS`.",
         BSSA14_FIELDS,
     );
     generate_coeffs(

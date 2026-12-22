@@ -10,6 +10,8 @@ pub enum GMMError {
     UnsupportedPeriod { period: f64, min: f64, max: f64 },
     #[error("{0:?} is not supported by this model")]
     UnsupportedIM(IM),
+    #[error("{0}")]
+    Unsupported(String),
     #[error("{x} is outside the interpolation range [{min}, {max}]")]
     OutOfInterpolationRange { x: f64, min: f64, max: f64 },
     #[error("'{name}' has length {len}, expected {expected}")]
