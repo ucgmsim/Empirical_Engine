@@ -16,6 +16,8 @@ Every model is a `gmm.Model` (`gmm.P_21`, `gmm.ASK_14`, ...) whose `run` takes t
 
 The columns a model needs are the parameter names of its Rust inputs constructor for the tectonic type, e.g. `inspect.signature(gmm.P_21.inputs[TectType.SUBDUCTION_SLAB])`, and a missing one is reported by name. Optional columns: `vs30measured`, `is_aftershock` (default False), `xvf` (default 0) and `z2pt5` (default NaN, no basin term; required by K_20_NZ in its CAS and JPN regions).
 
+For callers that hold the inputs as arrays (e.g. a PSHA engine), `Model.run_arrays` takes the same arguments with a mapping of named 1-D arrays (the column names, Z1.0 and Z2.5 in km) in place of the dataframe, and returns a `gmm.ModelArrays` of `ln_mean`, `std_total`, `std_inter` and `std_intra`, each C-contiguous float64 of shape `(period, n)` for pSA (`(frequency, n)` for EAS, `(n,)` otherwise). It applies the same checks and defaults and gives the same values as `run`, which is a thin dataframe wrapper around it. The Rust models release the GIL while they run, so threads can call either concurrently.
+
 Tectonic types (`gmm.constants.TectType`) are `ACTIVE_SHALLOW`, `VOLCANIC`, `SUBDUCTION_INTERFACE`, `SUBDUCTION_SLAB` and `STABLE_CONTINENTAL`. No model supports `STABLE_CONTINENTAL` yet. The values are stored as text elsewhere (e.g. `imdb`'s `tect_type` column), so they never change.
 
 ## Models
@@ -60,6 +62,18 @@ Models with regional terms in their publication but no `region=` yet: P_20 and P
 A `gmm.LogicTree` holds, per tectonic type, weighted models (`gmm.ModelBranch(model, weight, region=None, label=None)`) and the weights of the epistemic branches. `LogicTree.run` runs every branch and combines them as a mixture, as `oq_wrapper.run_gmm_logic_tree` does. It returns the combined `ln_mean` and `std_total`, plus every branch's values along a `branch` dimension (coordinates `model`, the branch label, and `epistemic_branch`, both indexed, then `region` and `weight`).
 
 `gmm.NSHM2022` is the NZ NSHM 2022 GMCM logic tree (Bradley et al. 2024), for the IMs all its models accept (`gmm.NSHM2022.ims`: PGA and pSA), with the same models, weights and mixture combination as `oq_wrapper.run_gmm_logic_tree`, and `gmm.run_nshm2022` runs it. `gmm.LOGIC_TREES` holds the logic trees by name; NSHM2022 is the only one.
+
+`LogicTree.run_arrays` and `gmm.run_nshm2022_arrays` are the array form of the branch values, for PSHA engines that evaluate the tree on many batches of rupture-site pairs, possibly from a thread pool. They build no dataframe or Dataset and leave the branches uncombined:
+
+```python
+result = gmm.run_nshm2022_arrays(tect_type, {"mag": mag, "rrup": rrup, ...}, "pSA", periods)
+result.ln_mean    # (branch, period, n), C-contiguous float64; (branch, n) for PGA
+result.std_total  # same shape
+result.weight     # (branch,), summing to 1
+result.model, result.epistemic_branch, result.region  # branch labels
+```
+
+The values equal `run_nshm2022`'s `branch_ln_mean` and `branch_std_total` exactly (`run` is built on the same path), with the branches in the same order.
 
 ## Examples
 

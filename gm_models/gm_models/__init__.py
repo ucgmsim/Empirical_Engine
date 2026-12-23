@@ -1,7 +1,7 @@
 """Native (Rust) reimplementations of empirical ground motion models."""
 
 from . import constants
-from .logic_tree import LogicTree, ModelBranch
+from .logic_tree import LogicTree, LogicTreeArrays, ModelBranch
 from .models import (
     A_18,
     A_22,
@@ -23,8 +23,9 @@ from .models import (
     ZA_06,
     Br_13,
     Model,
+    ModelArrays,
 )
-from .nshm2022 import NSHM2022, run_nshm2022
+from .nshm2022 import NSHM2022, run_nshm2022, run_nshm2022_arrays
 
 # Logic trees by name. Only the NZ NSHM 2022 one is defined.
 LOGIC_TREES: dict[str, LogicTree] = {NSHM2022.name: NSHM2022}
@@ -52,8 +53,11 @@ __all__ = [
     "ZA_06",
     "Br_13",
     "LogicTree",
+    "LogicTreeArrays",
     "Model",
+    "ModelArrays",
     "ModelBranch",
     "constants",
     "run_nshm2022",
+    "run_nshm2022_arrays",
 ]

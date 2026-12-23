@@ -3,7 +3,8 @@
 A model's GMPE math lives in the compiled `gm_models._core` extension (see
 `src-rust/`). Its inputs constructors' signatures name the columns it needs,
 which `Model.run` takes from the rupture dataframe (OpenQuake column names,
-Z1.0 and Z2.5 in km, as for `oq_wrapper.run_gmm`).
+Z1.0 and Z2.5 in km, as for `oq_wrapper.run_gmm`) and `Model.run_arrays` from
+a mapping of named arrays.
 
 A model with regional terms has `Model.regions`, keyed by the region codes of
 its publication (or OpenQuake's), and a default region: the one `oq_wrapper`
@@ -15,8 +16,10 @@ South America region, Parker et al. 2020 two).
 import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cache, partial
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import xarray as xr
 
@@ -24,13 +27,13 @@ from . import _core, utils
 from .constants import CORE_BRANCHES, SIGMA_MU_EPSILON, EpistemicBranch, TectType
 
 
-def _z1pt0_m(rupture_df: pd.DataFrame) -> np.ndarray:
+def _z1pt0_m(z1pt0: npt.ArrayLike) -> np.ndarray:
     """Return ``z1pt0`` in metres, as the Rust models (and OpenQuake) take it.
 
     Parameters
     ----------
-    rupture_df : pd.DataFrame
-        Rupture/site dataframe, ``z1pt0`` in km.
+    z1pt0 : npt.ArrayLike
+        Z1.0 in km.
 
     Returns
     -------
@@ -42,12 +45,76 @@ def _z1pt0_m(rupture_df: pd.DataFrame) -> np.ndarray:
     ValueError
         If ``z1pt0`` looks like it is already in metres.
     """
-    z1pt0 = rupture_df["z1pt0"].to_numpy(dtype=np.float64)
+    z1pt0 = np.asarray(z1pt0, dtype=np.float64)
     if (z1pt0 >= 10).any():
         raise ValueError(
             "Z1.0 values are too high. Did you pass in metre values instead of kilometres?"
         )
     return z1pt0 * 1000
+
+
+@cache
+def _columns(ctor: Callable[..., object]) -> tuple[str, ...]:
+    """Return the columns an inputs constructor takes, its parameter names.
+
+    Parameters
+    ----------
+    ctor : Callable[..., object]
+        Rust inputs constructor, e.g. `_core.A18Inputs.slab`.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Its parameter names, in order.
+    """
+    return tuple(inspect.signature(ctor).parameters)
+
+
+def columns_of(rupture_df: pd.DataFrame) -> dict[str, np.ndarray]:
+    """Return the columns of a rupture dataframe as named arrays.
+
+    Parameters
+    ----------
+    rupture_df : pd.DataFrame
+        Rupture/site dataframe.
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        Column name -> values (no copy where pandas holds them as one numpy
+        array), the ``inputs`` of `Model.run_arrays`.
+    """
+    return {str(name): column.to_numpy() for name, column in rupture_df.items()}
+
+
+# Model outputs, the attributes of `_core.GMMResult`.
+VARIABLES = ("ln_mean", "std_total", "std_inter", "std_intra")
+
+
+@dataclass(frozen=True)
+class ModelArrays:
+    """A model's results as arrays, from `Model.run_arrays`.
+
+    Each array is C-contiguous float64 of shape ``(period, n)`` for ``pSA``,
+    ``(frequency, n)`` for ``EAS`` and ``(n,)`` otherwise, ``n`` the number
+    of rupture-site pairs, in the order of the inputs.
+
+    Attributes
+    ----------
+    ln_mean : np.ndarray
+        Mean, in natural-log space.
+    std_total : np.ndarray
+        Total standard deviation.
+    std_inter : np.ndarray
+        Inter-event standard deviation.
+    std_intra : np.ndarray
+        Intra-event standard deviation.
+    """
+
+    ln_mean: np.ndarray
+    std_total: np.ndarray
+    std_inter: np.ndarray
+    std_intra: np.ndarray
 
 
 # Optional columns and their default, for every model.
@@ -82,8 +149,9 @@ class Model:
         Further keyword options of `core` and their defaults.
     fixed : Mapping[str, float or bool]
         Inputs the model fixes rather than reading from the rupture dataframe.
-    check : Callable[[pd.DataFrame], None] or None
-        Extra validation of the rupture dataframe, raising ``ValueError``.
+    check : Callable[[Mapping[str, npt.ArrayLike]], None] or None
+        Extra validation of the named input arrays (see `run_arrays`),
+        raising ``ValueError``.
     regions : Mapping[str, object] or None
         `core`'s ``region`` argument per region code, None if the model has
         no regional terms.
@@ -105,7 +173,7 @@ class Model:
     modified_sigma: bool = False
     options: Mapping[str, bool] = field(default_factory=dict)
     fixed: Mapping[str, float | bool] = field(default_factory=dict)
-    check: Callable[[pd.DataFrame], None] | None = None
+    check: Callable[[Mapping[str, npt.ArrayLike]], None] | None = None
     regions: Mapping[str, object] | None = None
     default_region: str | None = None
     defaults: Mapping[str, float] = field(default_factory=dict)
@@ -230,6 +298,183 @@ class Model:
             columns or fails `check`, or the model rejects `im`, `periods`,
             `frequencies` or the combination of region and epistemic branch.
         """
+        arrays, attrs, axis = self._evaluate(
+            tect_type,
+            columns_of(rupture_df),
+            im,
+            periods,
+            frequencies,
+            epistemic_branch=epistemic_branch,
+            modified_sigma=modified_sigma,
+            region=region,
+            options=options,
+        )
+        return utils.to_dataset(arrays, rupture_df.index, axis, attrs)
+
+    def run_arrays(
+        self,
+        tect_type: TectType,
+        inputs: Mapping[str, npt.ArrayLike],
+        im: str,
+        periods: Sequence[float] | np.ndarray | None = None,
+        *,
+        frequencies: Sequence[float] | np.ndarray | None = None,
+        epistemic_branch: EpistemicBranch | None = None,
+        modified_sigma: bool | None = None,
+        region: str | None = None,
+        **options: bool,
+    ) -> ModelArrays:
+        """Run the model on named input arrays, returning arrays.
+
+        The array form of `run`, for callers that hold the inputs as arrays
+        (e.g. a PSHA engine): the same checks, defaults and values, without
+        building a dataframe or Dataset. The Rust model runs with the GIL
+        released, so threads can call this concurrently.
+
+        Parameters
+        ----------
+        tect_type : TectType
+            Tectonic type, one of `inputs`.
+        inputs : Mapping[str, npt.ArrayLike]
+            Column name -> 1-D array, one value per rupture-site pair: the
+            columns `run` reads from its dataframe (Z1.0 and Z2.5 in km).
+            Other names are ignored.
+        im : str
+            Intensity measure, see `run`.
+        periods : Sequence[float] or np.ndarray, optional
+            Periods to compute, required if `im` is ``"pSA"``.
+        frequencies : Sequence[float] or np.ndarray, optional
+            Frequencies (Hz) to compute, required if `im` is ``"EAS"``.
+        epistemic_branch : EpistemicBranch, optional
+            Epistemic branch, see `run`.
+        modified_sigma : bool, optional
+            Whether to use the NZ NSHM 2022 "modified sigma" model, see `run`.
+        region : str, optional
+            Region code, see `run`.
+        **options : bool
+            Model `options`, see `run`.
+
+        Returns
+        -------
+        ModelArrays
+            ``ln_mean``, ``std_total``, ``std_inter`` and ``std_intra``, shape
+            ``(period, n)`` for ``pSA`` (``(frequency, n)`` for ``EAS``,
+            ``(n,)`` otherwise), C-contiguous.
+
+        Raises
+        ------
+        ValueError
+            As for `run`, and if the input arrays differ in length.
+        """
+        arrays, _, _ = self._evaluate(
+            tect_type,
+            inputs,
+            im,
+            periods,
+            frequencies,
+            epistemic_branch=epistemic_branch,
+            modified_sigma=modified_sigma,
+            region=region,
+            options=options,
+        )
+        return ModelArrays(**arrays)
+
+    def _evaluate(
+        self,
+        tect_type: TectType,
+        inputs: Mapping[str, npt.ArrayLike],
+        im: str,
+        periods: Sequence[float] | np.ndarray | None,
+        frequencies: Sequence[float] | np.ndarray | None,
+        *,
+        epistemic_branch: EpistemicBranch | None,
+        modified_sigma: bool | None,
+        region: str | None,
+        options: Mapping[str, bool],
+    ) -> tuple[dict[str, np.ndarray], dict[str, str | int | float], utils.IMAxis]:
+        """Run the model, see `run_arrays`.
+
+        Parameters
+        ----------
+        tect_type : TectType
+            Tectonic type.
+        inputs : Mapping[str, npt.ArrayLike]
+            Named input arrays.
+        im : str
+            Intensity measure.
+        periods : Sequence[float] or np.ndarray or None
+            Periods, for ``pSA``.
+        frequencies : Sequence[float] or np.ndarray or None
+            Frequencies, for ``EAS``.
+        epistemic_branch : EpistemicBranch or None
+            Epistemic branch.
+        modified_sigma : bool or None
+            Modified sigma switch.
+        region : str or None
+            Region code.
+        options : Mapping[str, bool]
+            Model options.
+
+        Returns
+        -------
+        arrays : dict[str, np.ndarray]
+            Each of `VARIABLES`, shaped as in `ModelArrays`.
+        attrs : dict[str, str | int | float]
+            The model settings, the attributes of `run`'s Dataset.
+        axis : utils.IMAxis
+            The IMs computed.
+        """
+        compute, attrs = self._prepare(
+            tect_type, epistemic_branch, modified_sigma, region, options
+        )
+        core_inputs, n = self._core_inputs(
+            tect_type, inputs, self.resolve_region(region)
+        )
+        # After the other checks, as the model checks its arguments first.
+        axis = utils.IMAxis.of(im, periods, frequencies)
+        arrays = {var: axis.empty(n=n) for var in VARIABLES}
+        utils.evaluate_into(partial(compute, core_inputs), axis, arrays)
+        return {var: axis.squeeze(arr) for var, arr in arrays.items()}, attrs, axis
+
+    def _prepare(
+        self,
+        tect_type: TectType,
+        epistemic_branch: EpistemicBranch | None,
+        modified_sigma: bool | None,
+        region: str | None,
+        options: Mapping[str, bool],
+    ) -> tuple[
+        Callable[[object, _core.IM], _core.GMMResult], dict[str, str | int | float]
+    ]:
+        """Check the model settings and bind them to `core`.
+
+        Parameters
+        ----------
+        tect_type : TectType
+            Tectonic type.
+        epistemic_branch : EpistemicBranch or None
+            Epistemic branch.
+        modified_sigma : bool or None
+            Modified sigma switch.
+        region : str or None
+            Region code.
+        options : Mapping[str, bool]
+            Model options.
+
+        Returns
+        -------
+        compute : Callable[[object, _core.IM], _core.GMMResult]
+            `core` with the settings, taking the Rust inputs and an IM.
+        attrs : dict[str, str | int | float]
+            The settings (``region`` the resolved region, if the model has
+            regions), the attributes of `run`'s Dataset.
+
+        Raises
+        ------
+        ValueError
+            If `tect_type` is unsupported, an argument does not apply to the
+            model or `region` is not one of `regions`.
+        """
         self.check_tect_type(tect_type)
         if unknown := options.keys() - self.options.keys():
             raise ValueError(f"{self.name} has no options {sorted(unknown)}")
@@ -238,26 +483,6 @@ class Model:
         if not self.modified_sigma and modified_sigma is not None:
             raise ValueError(f"{self.name} has no modified sigma model")
         region = self.resolve_region(region)
-        if self.check is not None:
-            self.check(rupture_df)
-
-        ctor = self.inputs[tect_type]
-        columns = inspect.signature(ctor).parameters.keys()
-        defaults = {**_DEFAULTS, **self.defaults}
-        optional = defaults.keys() - self.region_columns.get(region or "", frozenset())
-        utils.validate_columns(rupture_df, columns - self.fixed.keys() - optional)
-        inputs = ctor(
-            *(
-                np.full(len(rupture_df), self.fixed[name])
-                if name in self.fixed
-                else _z1pt0_m(rupture_df)
-                if name == "z1pt0"
-                else rupture_df.get(
-                    name, pd.Series(defaults.get(name), index=rupture_df.index)
-                ).to_numpy(dtype=np.bool_ if name in _BOOL_COLUMNS else np.float64)
-                for name in columns
-            )
-        )
 
         # Attributes as int where bool: netCDF attributes can't be bool.
         args: list[object] = []
@@ -280,14 +505,71 @@ class Model:
         options = {**self.options, **options}
         attrs |= {key: int(value) for key, value in options.items()}
         core_options |= options
-        return utils.evaluate_ims(
-            lambda core_im: self.core(inputs, core_im, *args, **core_options),
-            rupture_df.index,
-            im,
-            periods,
-            attrs=attrs,
-            frequencies=frequencies,
+        return (
+            lambda core_inputs, core_im: self.core(
+                core_inputs, core_im, *args, **core_options
+            ),
+            attrs,
         )
+
+    def _core_inputs(
+        self,
+        tect_type: TectType,
+        inputs: Mapping[str, npt.ArrayLike],
+        region: str | None,
+    ) -> tuple[object, int]:
+        """Check the named input arrays and build the Rust inputs from them.
+
+        Parameters
+        ----------
+        tect_type : TectType
+            Tectonic type, one of `inputs`.
+        inputs : Mapping[str, npt.ArrayLike]
+            Named input arrays, see `run_arrays`.
+        region : str or None
+            Resolved region code (see `resolve_region`), None for a model
+            without regions.
+
+        Returns
+        -------
+        core_inputs : object
+            The Rust inputs, for `core`.
+        n : int
+            Number of rupture-site pairs.
+
+        Raises
+        ------
+        ValueError
+            If `inputs` is missing columns, fails `check` or its arrays differ
+            in length.
+        """
+        if self.check is not None:
+            self.check(inputs)
+        ctor = self.inputs[tect_type]
+        columns = _columns(ctor)
+        defaults = {**_DEFAULTS, **self.defaults}
+        optional = defaults.keys() - self.region_columns.get(region or "", frozenset())
+        utils.validate_columns(
+            inputs.keys(), set(columns) - self.fixed.keys() - optional
+        )
+        given = [name for name in columns if name in inputs and name not in self.fixed]
+        if not given:
+            raise ValueError(f"{self.name}: no input arrays given")
+        n = len(np.asarray(inputs[given[0]]))
+        core_inputs = ctor(
+            *(
+                np.full(n, self.fixed[name])
+                if name in self.fixed
+                else _z1pt0_m(inputs[name])
+                if name == "z1pt0"
+                else np.asarray(
+                    inputs[name] if name in inputs else np.full(n, defaults[name]),
+                    dtype=np.bool_ if name in _BOOL_COLUMNS else np.float64,
+                )
+                for name in columns
+            )
+        )
+        return core_inputs, n
 
 
 _CRUSTAL = (TectType.ACTIVE_SHALLOW, TectType.VOLCANIC)
@@ -298,15 +580,15 @@ _PGA_PGV_SA = _PGA_SA | {"PGV"}
 _PGA_PGV_SA_CAV = _PGA_PGV_SA | {"CAV"}
 
 
-def _reject_aftershocks(rupture_df: pd.DataFrame) -> None:
-    """Raise ``ValueError`` if `rupture_df` flags aftershocks (ASK_14 has no aftershock term).
+def _reject_aftershocks(inputs: Mapping[str, npt.ArrayLike]) -> None:
+    """Raise ``ValueError`` if `inputs` flags aftershocks (ASK_14 has no aftershock term).
 
     Parameters
     ----------
-    rupture_df : pd.DataFrame
-        Rupture/site dataframe, with an optional ``is_aftershock`` column.
+    inputs : Mapping[str, npt.ArrayLike]
+        Named input arrays, with an optional ``is_aftershock``.
     """
-    if rupture_df.get("is_aftershock", pd.Series(False)).any():
+    if np.any(inputs.get("is_aftershock", False)):
         raise ValueError("ASK_14 aftershock scaling is not supported")
 
 
