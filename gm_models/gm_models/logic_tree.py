@@ -7,16 +7,18 @@ NZ NSHM 2022 logic tree (`gm_models.nshm2022.NSHM2022`) is one instance.
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, partial
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import xarray as xr
 
 from .constants import EPISTEMIC_WEIGHTS, EpistemicBranch, TectType
-from .models import Model
+from .models import Model, columns_of
+from .utils import IMAxis, evaluate_into
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,38 @@ class ModelBranch:
             `label`, or `model`'s name if None.
         """
         return self.label or self.model.name
+
+
+@dataclass(frozen=True)
+class LogicTreeArrays:
+    """Per-branch results of a logic tree as arrays, from `LogicTree.run_arrays`.
+
+    Attributes
+    ----------
+    ln_mean : np.ndarray
+        Branch means, in natural-log space. C-contiguous float64 of shape
+        ``(branch, period, n)`` for ``pSA`` (``(branch, frequency, n)`` for
+        ``EAS``, ``(branch, n)`` otherwise), ``n`` the number of
+        rupture-site pairs in the order of the inputs.
+    std_total : np.ndarray
+        Branch total standard deviations, shaped as `ln_mean`.
+    weight : np.ndarray
+        Branch weights, shape ``(branch,)``, summing to 1.
+    model : tuple[str, ...]
+        Branch labels (`ModelBranch.name`), one per branch.
+    epistemic_branch : tuple[str, ...]
+        Epistemic branch of each branch, ``"CENTRAL"`` for a model without
+        epistemic branches.
+    region : tuple[str, ...]
+        Region of each branch, ``""`` for a model without regions.
+    """
+
+    ln_mean: np.ndarray
+    std_total: np.ndarray
+    weight: np.ndarray
+    model: tuple[str, ...]
+    epistemic_branch: tuple[str, ...]
+    region: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -163,51 +197,28 @@ class LogicTree:
             If `im` is not one of `ims`, `tect_type` is not in the tree, or a
             model rejects `rupture_df`, `periods` or `frequencies`.
         """
-        if im not in self.ims:
-            raise ValueError(
-                f"The {self.name} logic tree only defines {sorted(self.ims)}, not {im}"
-            )
-        if tect_type not in self.models:
-            raise ValueError(f"{self.name} does not support tectonic type {tect_type}")
-        runs = []
-        coords: dict[str, list[object]] = {
-            "model": [],
-            "epistemic_branch": [],
-            "region": [],
-            "weight": [],
+        arrays, axis = self._run_arrays(
+            tect_type, columns_of(rupture_df), im, periods, frequencies
+        )
+        site_dim = rupture_df.index.name or "index"
+        # (branch, site[, period]) views of the (branch[, period], site) arrays.
+        dims = ("branch", site_dim) + ((axis.dim,) if axis.dim is not None else ())
+        branches = {
+            var: (dims, np.moveaxis(getattr(arrays, var), -1, 1))
+            for var in ("ln_mean", "std_total")
         }
-        for branch in self.models[tect_type]:
-            for epistemic_branch, weight in (
-                self.epistemic_weights.items()
-                if branch.model.epistemic is not None
-                else [(None, 1.0)]
-            ):
-                runs.append(
-                    branch.model.run(
-                        tect_type,
-                        rupture_df,
-                        im,
-                        periods,
-                        frequencies=frequencies,
-                        epistemic_branch=epistemic_branch,
-                        region=branch.region,
-                    )[["ln_mean", "std_total"]]
-                )
-                coords["model"].append(branch.name)
-                coords["epistemic_branch"].append(
-                    str(epistemic_branch or EpistemicBranch.CENTRAL)
-                )
-                # "" for a model without regions.
-                coords["region"].append(
-                    branch.model.resolve_region(branch.region) or ""
-                )
-                coords["weight"].append(branch.weight * weight)
-        ds = (
-            xr.concat(runs, dim="branch", combine_attrs="drop")
-            .assign_coords(
-                {name: ("branch", values) for name, values in coords.items()}
-            )
-            .set_xindex(["model", "epistemic_branch"])
+        coords: dict[Hashable, object] = {
+            site_dim: rupture_df.index,
+            "model": ("branch", list(arrays.model)),
+            "epistemic_branch": ("branch", list(arrays.epistemic_branch)),
+            "region": ("branch", list(arrays.region)),
+            "weight": ("branch", arrays.weight),
+        }
+        if axis.dim is not None:
+            unit = "s" if axis.dim == "period" else "Hz"
+            coords[axis.dim] = (axis.dim, axis.values, {"units": unit})
+        ds = xr.Dataset(branches, coords=coords).set_xindex(
+            ["model", "epistemic_branch"]
         )
         ln_mean = (ds.weight * ds.ln_mean).sum("branch")
         return xr.Dataset(
@@ -223,3 +234,143 @@ class LogicTree:
             },
             attrs={"model": self.name, "tect_type": str(tect_type)},
         )
+
+    def run_arrays(
+        self,
+        tect_type: TectType,
+        inputs: Mapping[str, npt.ArrayLike],
+        im: str,
+        periods: Sequence[float] | np.ndarray | None = None,
+        *,
+        frequencies: Sequence[float] | np.ndarray | None = None,
+    ) -> LogicTreeArrays:
+        """Run every branch of the logic tree on named input arrays.
+
+        The array form of `run`'s ``branch_ln_mean`` and ``branch_std_total``
+        for callers that hold the inputs as arrays (e.g. a PSHA engine), with
+        the same values, without building a dataframe or Datasets. The Rust
+        models run with the GIL released, so threads can call this
+        concurrently. The branches are not combined.
+
+        Parameters
+        ----------
+        tect_type : TectType
+            Tectonic type.
+        inputs : Mapping[str, npt.ArrayLike]
+            Column name -> 1-D array, one value per rupture-site pair, with
+            the columns every model of `tect_type` needs in its region (as
+            `run`'s dataframe columns, Z1.0 and Z2.5 in km). Other names are
+            ignored.
+        im : str
+            Intensity measure, one of `ims`.
+        periods : Sequence[float] or np.ndarray, optional
+            Periods to compute, required if `im` is ``"pSA"``.
+        frequencies : Sequence[float] or np.ndarray, optional
+            Frequencies (Hz) to compute, required if `im` is ``"EAS"``.
+
+        Returns
+        -------
+        LogicTreeArrays
+            Branch ``ln_mean`` and ``std_total`` of shape ``(branch, period,
+            n)`` (C-contiguous), and the branch weights and labels.
+
+        Raises
+        ------
+        ValueError
+            As for `run`, and if the input arrays differ in length.
+        """
+        return self._run_arrays(tect_type, inputs, im, periods, frequencies)[0]
+
+    def _run_arrays(
+        self,
+        tect_type: TectType,
+        inputs: Mapping[str, npt.ArrayLike],
+        im: str,
+        periods: Sequence[float] | np.ndarray | None,
+        frequencies: Sequence[float] | np.ndarray | None,
+    ) -> tuple[LogicTreeArrays, IMAxis]:
+        """Run every branch of the logic tree, see `run_arrays`.
+
+        Parameters
+        ----------
+        tect_type : TectType
+            Tectonic type.
+        inputs : Mapping[str, npt.ArrayLike]
+            Named input arrays.
+        im : str
+            Intensity measure.
+        periods : Sequence[float] or np.ndarray or None
+            Periods, for ``pSA``.
+        frequencies : Sequence[float] or np.ndarray or None
+            Frequencies, for ``EAS``.
+
+        Returns
+        -------
+        arrays : LogicTreeArrays
+            The branch values, weights and labels.
+        axis : IMAxis
+            The IMs computed.
+
+        Raises
+        ------
+        ValueError
+            If `im` is not one of `ims`, `tect_type` is not in the tree,
+            or a model rejects `inputs` or the IMs.
+        """
+        if im not in self.ims:
+            raise ValueError(
+                f"The {self.name} logic tree only defines {sorted(self.ims)}, not {im}"
+            )
+        if tect_type not in self.models:
+            raise ValueError(f"{self.name} does not support tectonic type {tect_type}")
+        model_branches = self.models[tect_type]
+        # The Rust inputs and pair count of each model branch, shared by its
+        # epistemic branches.
+        core_inputs = [
+            branch.model._core_inputs(
+                tect_type, inputs, branch.model.resolve_region(branch.region)
+            )
+            for branch in model_branches
+        ]
+        # (model branch index, epistemic branch, weight) per branch.
+        branches = [
+            (i, epistemic_branch, branch.weight * weight)
+            for i, branch in enumerate(model_branches)
+            for epistemic_branch, weight in (
+                self.epistemic_weights.items()
+                if branch.model.epistemic is not None
+                else [(None, 1.0)]
+            )
+        ]
+        # After the model checks, as in `Model.run`.
+        axis = IMAxis.of(im, periods, frequencies)
+        # Every model reads ``mag``, so the Rust inputs agree in length.
+        n = core_inputs[0][1]
+        ln_mean = axis.empty(len(branches), n=n)
+        std_total = axis.empty(len(branches), n=n)
+        for b, (i, epistemic_branch, _) in enumerate(branches):
+            branch = model_branches[i]
+            compute, _ = branch.model._prepare(
+                tect_type, epistemic_branch, None, branch.region, {}
+            )
+            evaluate_into(
+                partial(compute, core_inputs[i][0]),
+                axis,
+                {"ln_mean": ln_mean[b], "std_total": std_total[b]},
+            )
+        arrays = LogicTreeArrays(
+            ln_mean=axis.squeeze(ln_mean),
+            std_total=axis.squeeze(std_total),
+            weight=np.array([weight for *_, weight in branches]),
+            model=tuple(model_branches[i].name for i, *_ in branches),
+            epistemic_branch=tuple(
+                str(epistemic_branch or EpistemicBranch.CENTRAL)
+                for _, epistemic_branch, _ in branches
+            ),
+            # "" for a model without regions.
+            region=tuple(
+                model_branches[i].model.resolve_region(model_branches[i].region) or ""
+                for i, *_ in branches
+            ),
+        )
+        return arrays, axis

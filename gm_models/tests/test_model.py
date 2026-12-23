@@ -77,3 +77,60 @@ def test_ims_are_the_ims_the_model_accepts(model: gmm.Model) -> None:
                 continue
             accepted.add(im)
     assert accepted == model.ims
+
+
+SLAB = gmm.constants.TectType.SUBDUCTION_SLAB
+SLAB_RUPTURES = RUPTURES.assign(
+    hypo_depth=[40.0, 80.0], backarc=[True, False], ztor=[30.0, 60.0], z1pt0=[0.1, 0.5]
+)
+
+
+@pytest.mark.parametrize(
+    ("model", "tect_type", "im", "periods", "kwargs"),
+    [
+        # Asymmetric epistemic branch and modified sigma.
+        (
+            gmm.A_22,
+            gmm.constants.TectType.ACTIVE_SHALLOW,
+            "pSA",
+            [0.1, 1.0],
+            {
+                "epistemic_branch": gmm.constants.EpistemicBranch.UPPER,
+                "modified_sigma": False,
+            },
+        ),
+        # Boolean input (backarc) and sigma_mu_epsilon branch.
+        (
+            gmm.P_21,
+            SLAB,
+            "PGA",
+            None,
+            {"epistemic_branch": gmm.constants.EpistemicBranch.LOWER},
+        ),
+        # Z1.0 in km, converted to metres, and a region.
+        (gmm.K_20_NZ, SLAB, "pSA", [0.5], {"region": "TWN"}),
+        # Model option.
+        (gmm.ZA_06, SLAB, "pSA", [1.0, 6.0], {"extrapolate": True}),
+    ],
+)
+def test_run_arrays_matches_run(
+    model: gmm.Model,
+    tect_type: gmm.constants.TectType,
+    im: str,
+    periods: list[float] | None,
+    kwargs: dict,
+) -> None:
+    ds = model.run(tect_type, SLAB_RUPTURES, im, periods, **kwargs)
+    inputs = {str(name): column.to_numpy() for name, column in SLAB_RUPTURES.items()}
+    result = model.run_arrays(tect_type, inputs, im, periods, **kwargs)
+    for var in ("ln_mean", "std_total", "std_inter", "std_intra"):
+        array = getattr(result, var)
+        assert array.flags.c_contiguous
+        expected = ds[var] if periods is None else ds[var].transpose("period", ...)
+        np.testing.assert_array_equal(array, expected.values)
+
+
+def test_run_arrays_reports_missing_inputs() -> None:
+    inputs = {"mag": np.array([7.0]), "rrup": np.array([50.0])}
+    with pytest.raises(ValueError, match="missing required columns: \\['vs30'\\]"):
+        gmm.A_18.run_arrays(INTERFACE, inputs, "PGA")

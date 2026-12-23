@@ -7,14 +7,15 @@ model runs in its default region (see `Model.regions`), which is the region
 the NZ NSHM 2022 uses.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import xarray as xr
 
 from . import constants
-from .logic_tree import LogicTree, ModelBranch
+from .logic_tree import LogicTree, LogicTreeArrays, ModelBranch
 from .models import (
     A_22,
     AG_20,
@@ -71,7 +72,7 @@ def run_nshm2022(
     tect_type: constants.TectType,
     rupture_df: pd.DataFrame,
     im: str,
-    periods: Sequence[float] | np.ndarray,
+    periods: Sequence[float] | np.ndarray | None = None,
 ) -> xr.Dataset:
     """Run the NZ NSHM 2022 GMCM logic tree, `NSHM2022`.
 
@@ -84,8 +85,8 @@ def run_nshm2022(
         needs (the parameters of its inputs constructors, see `Model`).
     im : str
         Intensity measure, one of `NSHM2022.ims`.
-    periods : Sequence[float] or np.ndarray
-        Periods to compute.
+    periods : Sequence[float] or np.ndarray, optional
+        Periods to compute, required if `im` is ``"pSA"``.
 
     Returns
     -------
@@ -94,3 +95,40 @@ def run_nshm2022(
         `LogicTree.run`.
     """
     return NSHM2022.run(tect_type, rupture_df, im, periods)
+
+
+def run_nshm2022_arrays(
+    tect_type: constants.TectType,
+    inputs: Mapping[str, npt.ArrayLike],
+    im: str,
+    periods: Sequence[float] | np.ndarray | None = None,
+) -> LogicTreeArrays:
+    """Run every branch of `NSHM2022` on named input arrays.
+
+    The array form of `run_nshm2022`'s ``branch_ln_mean`` and
+    ``branch_std_total``, for PSHA engines: no dataframe or Dataset is built
+    and the Rust models run with the GIL released, so threads can call it
+    concurrently. See `LogicTree.run_arrays`.
+
+    Parameters
+    ----------
+    tect_type : TectType
+        Tectonic type.
+    inputs : Mapping[str, npt.ArrayLike]
+        Column name -> 1-D array, one value per rupture-site pair, with the
+        columns every model of `tect_type` needs (as `run_nshm2022`'s
+        dataframe columns, Z1.0 and Z2.5 in km).
+    im : str
+        Intensity measure, one of `NSHM2022.ims`.
+    periods : Sequence[float] or np.ndarray, optional
+        Periods to compute, required if `im` is ``"pSA"``.
+
+    Returns
+    -------
+    LogicTreeArrays
+        Branch ``ln_mean`` and ``std_total`` of shape ``(branch, period, n)``
+        (``(branch, n)`` for PGA), C-contiguous float64, and the branch
+        ``weight`` (summing to 1), ``model``, ``epistemic_branch`` and
+        ``region``.
+    """
+    return NSHM2022.run_arrays(tect_type, inputs, im, periods)
