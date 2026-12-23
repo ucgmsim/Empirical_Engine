@@ -139,7 +139,7 @@ class Model:
         `_core.A18Inputs.slab`. Its parameter names are the columns it takes.
     ims : frozenset[str]
         Intensity measures `core` accepts, as `run` takes them (see
-        `gm_models.utils.evaluate_ims`).
+        `gm_models.utils.IMAxis.of`).
     epistemic : Mapping[EpistemicBranch, object] or None
         `core`'s epistemic argument per branch (`SIGMA_MU_EPSILON` or
         `CORE_BRANCHES`), None if the model has no epistemic branches.
@@ -264,7 +264,7 @@ class Model:
             Rupture/site dataframe with the columns the model needs for
             `tect_type` (a missing one is reported).
         im : str
-            Intensity measure, see `gm_models.utils.evaluate_ims`.
+            Intensity measure, see `gm_models.utils.IMAxis.of`.
         periods : Sequence[float] or np.ndarray, optional
             Periods to compute, required if `im` is ``"pSA"``.
         frequencies : Sequence[float] or np.ndarray, optional
@@ -288,7 +288,7 @@ class Model:
             Variables ``ln_mean`` (natural-log space), ``std_total``,
             ``std_inter`` and ``std_intra`` over `rupture_df`'s index (plus
             ``period`` or ``frequency``), with the model settings (including
-            the region) as attributes. See `gm_models.utils.evaluate_ims`.
+            the region) as attributes. See `gm_models.utils.to_dataset`.
 
         Raises
         ------
