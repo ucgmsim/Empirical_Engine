@@ -61,6 +61,19 @@ def test_calculate_avg_multi_plane_properties() -> None:
     assert avg_width == pytest.approx(0.25 * 10.0 + 0.75 * 20.0)
 
 
+def test_calculate_avg_multi_plane_properties_zero_area() -> None:
+    planes = [
+        SimpleNamespace(strike=10.0, dip=45.0, width=10.0),
+        SimpleNamespace(strike=20.0, dip=60.0, width=12.0),
+    ]
+    with pytest.raises(ValueError, match="Sum of plane areas cannot be zero"):
+        estimations.calculate_avg_multi_plane_properties(
+            planes,  # ty: ignore[invalid-argument-type]  # duck-typed Plane stand-ins
+            plane_avg_rake=[90.0, 90.0],
+            plane_areas=[0.0, 0.0],
+        )
+
+
 def test_calculate_avg_multi_plane_properties_strike_in_0_360() -> None:
     planes = [
         SimpleNamespace(strike=340.0, dip=45.0, width=5.0),
