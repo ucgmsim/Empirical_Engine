@@ -99,11 +99,10 @@ def calculate_avg_multi_plane_properties(
     avg_width : float
         Average width of the fault planes
     """
-    try:
-        # Calculate the weights based on the area of each plane
-        area_weights = np.asarray(plane_areas) / sum(plane_areas)
-    except ZeroDivisionError:
+    total_area = sum(plane_areas)
+    if total_area == 0:
         raise ValueError("Sum of plane areas cannot be zero, check input data.")
+    area_weights = np.asarray(plane_areas) / total_area
 
     # Compute the weighted average of the strike, dip and rake
     avg_strike = circ_mean(
