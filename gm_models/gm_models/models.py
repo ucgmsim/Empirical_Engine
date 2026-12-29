@@ -142,6 +142,31 @@ class Model:
         if tect_type not in self.inputs:
             raise ValueError(f"{self.name} does not support tectonic type {tect_type}")
 
+    def period_range(self, tect_type: TectType) -> tuple[float, float]:
+        """Get the range of pSA periods the model supports.
+
+        Parameters
+        ----------
+        tect_type : TectType
+            Tectonic type, one of `inputs`.
+
+        Returns
+        -------
+        tuple[float, float]
+            Smallest and largest period in seconds, both supported. `run`
+            rejects periods outside the range, except that ZA_06 accepts
+            longer ones with ``extrapolate``.
+
+        Raises
+        ------
+        ValueError
+            If `tect_type` is unsupported or the model has no pSA.
+        """
+        self.check_tect_type(tect_type)
+        if "pSA" not in self.ims:
+            raise ValueError(f"{self.name} does not support pSA")
+        return _core.sa_period_range(self.core)
+
     def resolve_region(self, region: str | None) -> str | None:
         """Resolve a region code, `default_region` if `region` is None.
 

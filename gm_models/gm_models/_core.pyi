@@ -1,5 +1,6 @@
 """Type stubs for the compiled `gm_models._core` Rust extension."""
 
+from collections.abc import Callable
 from enum import Enum
 
 import numpy as np
@@ -502,3 +503,5 @@ class BA18Inputs:
     ) -> None: ...
 
 def ba18(inputs: BA18Inputs, im: IM) -> GMMResult: ...
+def sa_period_range(model: Callable[..., GMMResult]) -> tuple[float, float]:
+    """Smallest and largest SA period (s) that a model function supports."""

@@ -1,5 +1,7 @@
 """Argument handling shared by every model (`gm_models.Model.run`)."""
 
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -60,13 +62,39 @@ ALL_COLUMNS = pd.DataFrame(
     }
 )
 ALL_IMS = ["PGA", "PGV", "pSA", "CAV", "Ds575", "Ds595", "Ds2080", "EAS"]
+MODELS = [model for model in vars(gmm.models).values() if isinstance(model, gmm.Model)]
 
 
 @pytest.mark.parametrize(
-    "model",
-    [model for model in vars(gmm.models).values() if isinstance(model, gmm.Model)],
-    ids=lambda model: model.name,
+    ("model", "tect_type"),
+    [
+        *((m, t) for m in MODELS if "pSA" in m.ims for t in m.inputs),
+        *((gmm.NSHM2022, t) for t in gmm.NSHM2022.models),
+    ],
+    ids=lambda value: getattr(value, "name", None),
 )
+def test_period_range_is_the_range_run_accepts(
+    model: gmm.Model | gmm.LogicTree, tect_type: gmm.constants.TectType
+) -> None:
+    low, high = model.period_range(tect_type)
+    ds = model.run(tect_type, ALL_COLUMNS, "pSA", [low, high])
+    assert np.isfinite(ds["ln_mean"]).all()
+    message = re.escape(f"not supported (range [{low:g}, {high:g}] s)")
+    for period in (np.nextafter(low, 0), np.nextafter(high, np.inf)):
+        with pytest.raises(ValueError, match=message):
+            model.run(tect_type, ALL_COLUMNS, "pSA", [period])
+
+
+def test_period_range_rejects_models_without_psa_and_unsupported_tect_types() -> None:
+    with pytest.raises(ValueError, match="AS_16 does not support pSA"):
+        gmm.AS_16.period_range(gmm.constants.TectType.ACTIVE_SHALLOW)
+    with pytest.raises(ValueError, match="tectonic type"):
+        gmm.A_18.period_range(gmm.constants.TectType.ACTIVE_SHALLOW)
+    with pytest.raises(ValueError, match="tectonic type"):
+        gmm.NSHM2022.period_range(gmm.constants.TectType.STABLE_CONTINENTAL)
+
+
+@pytest.mark.parametrize("model", MODELS, ids=lambda model: model.name)
 def test_ims_are_the_ims_the_model_accepts(model: gmm.Model) -> None:
     accepted = set()
     for tect_type in model.inputs:

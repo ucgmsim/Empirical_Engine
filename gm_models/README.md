@@ -14,6 +14,8 @@ ds = gmm.P_21.run(
 
 Every model is a `gmm.Model` (`gmm.P_21`, `gmm.ASK_14`, ...) whose `run` takes the tectonic type, a rupture/site dataframe (OpenQuake column names, Z1.0 and Z2.5 in km, as for `oq_wrapper.run_gmm`) and the IM, and returns an `xarray.Dataset` (see below). Models with epistemic branches take `epistemic_branch=`, the NZ NSHM2022 ones `modified_sigma=`, models with regional terms `region=` (see [Regions](#regions)), and passing an argument a model does not have is an error.
 
+A pSA period a model does not support is an error for the whole run. `gmm.P_21.period_range(tect_type)` returns the smallest and largest supported period, and `gmm.NSHM2022.period_range(tect_type)` those that every model of the logic tree supports.
+
 The columns a model needs are the parameter names of its Rust inputs constructor for the tectonic type, e.g. `inspect.signature(gmm.P_21.inputs[TectType.SUBDUCTION_SLAB])`, and a missing one is reported by name. Optional columns: `vs30measured`, `is_aftershock` (default False), `xvf` (default 0) and `z2pt5` (default NaN, no basin term; required by K_20_NZ in its CAS and JPN regions).
 
 Tectonic types (`gmm.constants.TectType`) are `ACTIVE_SHALLOW`, `VOLCANIC`, `SUBDUCTION_INTERFACE`, `SUBDUCTION_SLAB` and `STABLE_CONTINENTAL`. No model supports `STABLE_CONTINENTAL` yet. The values are stored as text elsewhere (e.g. `imdb`'s `tect_type` column), so they never change.

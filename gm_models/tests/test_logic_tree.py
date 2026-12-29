@@ -71,6 +71,16 @@ def test_runs_a_tree_defined_here() -> None:
     )
 
 
+def test_period_range_is_the_intersection_of_its_models() -> None:
+    tree = gmm.LogicTree(
+        "TEST_ONLY",
+        {INTERFACE: [gmm.ModelBranch(gmm.ZA_06, 0.5), gmm.ModelBranch(gmm.P_20, 0.5)]},
+    )
+    assert gmm.ZA_06.period_range(INTERFACE) == (0.01, 5)
+    assert gmm.P_20.period_range(INTERFACE) == (0.01, 10)
+    assert tree.period_range(INTERFACE) == (0.01, 5)
+
+
 def test_nshm2022_is_a_logic_tree() -> None:
     assert gmm.LOGIC_TREES["NSHM2022"] is gmm.NSHM2022
     # A_22, S_22 and AG_20 have no PGV.

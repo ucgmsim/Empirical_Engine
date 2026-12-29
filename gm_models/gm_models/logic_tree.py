@@ -91,6 +91,32 @@ class LogicTree:
         ]
         return frozenset.intersection(*ims) if ims else frozenset()
 
+    def period_range(self, tect_type: TectType) -> tuple[float, float]:
+        """Get the range of pSA periods the tree supports.
+
+        Parameters
+        ----------
+        tect_type : TectType
+            Tectonic type, one of `models`.
+
+        Returns
+        -------
+        tuple[float, float]
+            Smallest and largest period in seconds that every model of
+            `tect_type` supports (`Model.period_range`).
+
+        Raises
+        ------
+        ValueError
+            If `tect_type` is not in the tree or a model has no pSA.
+        """
+        if tect_type not in self.models:
+            raise ValueError(f"{self.name} does not support tectonic type {tect_type}")
+        ranges = [
+            branch.model.period_range(tect_type) for branch in self.models[tect_type]
+        ]
+        return max(low for low, _ in ranges), min(high for _, high in ranges)
+
     def __post_init__(self) -> None:
         """Check the weights, labels, tectonic types and regions.
 

@@ -39,7 +39,47 @@ pub mod s22;
 pub mod utils;
 pub mod za06;
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+
+/// Smallest and largest SA period (seconds) that all coefficient tables of
+/// `model`, one of the model functions, support. Exposed to Python as
+/// `gm_models._core.sa_period_range`.
+#[pyfunction]
+fn sa_period_range(model: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
+    let name: String = model.getattr("__name__")?.extract()?;
+    let tables: &[(f64, f64)] = match name.as_str() {
+        "a18" => &[a18::coeffs::SA_PERIOD_RANGE],
+        "a22" => &[a22::coeffs::SA_PERIOD_RANGE],
+        "ag20" | "ag20_nz" => &[ag20::coeffs::SA_PERIOD_RANGE],
+        "ask14" => &[ask14::coeffs::SA_PERIOD_RANGE],
+        "bch16" => &[
+            bch16::coeffs::SA_PERIOD_RANGE,
+            bch16::sslab::SA_PERIOD_RANGE,
+            bch16::mag_scale::SA_PERIOD_RANGE,
+        ],
+        "br13" => &[br13::coeffs::SA_PERIOD_RANGE],
+        "bssa14" => &[bssa14::coeffs::SA_PERIOD_RANGE],
+        "cb10" => &[cb10::coeffs::SA_PERIOD_RANGE],
+        "cb14" => &[cb14::coeffs::SA_PERIOD_RANGE],
+        "cy14" => &[cy14::coeffs::SA_PERIOD_RANGE],
+        "k20" | "k20_base" => &[k20::coeffs::SA_PERIOD_RANGE],
+        "p20" => &[p20::coeffs::SA_PERIOD_RANGE],
+        "p21" => &[p21::coeffs::SA_PERIOD_RANGE],
+        "s22" => &[s22::coeffs::SA_PERIOD_RANGE],
+        "za06" => &[
+            za06::asc::SA_PERIOD_RANGE,
+            za06::sinter::SA_PERIOD_RANGE,
+            za06::sslab::SA_PERIOD_RANGE,
+        ],
+        _ => return Err(PyValueError::new_err(format!("{name} has no SA"))),
+    };
+    Ok(tables
+        .iter()
+        .fold((0.0, f64::INFINITY), |(min, max), table| {
+            (table.0.max(min), table.1.min(max))
+        }))
+}
 
 #[pymodule]
 mod _core {
@@ -81,6 +121,8 @@ mod _core {
     use crate::result::GMMResult;
     #[pymodule_export]
     use crate::s22::{s22, S22Inputs};
+    #[pymodule_export]
+    use crate::sa_period_range;
     #[pymodule_export]
     use crate::za06::{za06, Za06Inputs};
 }

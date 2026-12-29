@@ -220,14 +220,20 @@ const NAMED_IMS: &[(&str, &str)] = &[
     ("rsd2080", "Ds2080 {}"),
 ];
 
+/// PGA stands in for SA at this period (seconds) below the smallest tabulated
+/// period, if that period is at most `MIN_SA_GATE` (OpenQuake's
+/// `CoeffsTable._pga_interp_fallback`).
+const PGA_ANCHOR: f64 = 0.01;
+const MIN_SA_GATE: f64 = 0.05;
+
 /// Generates a coefficient-table module from an OpenQuake `CoeffsTable`
 /// exported to CSV (first column `IMT`: SA periods, or IM names such as `pga`,
 /// `pgv`, `cav`, `rsd575`). Writes `$OUT_DIR/{out_file}` containing:
 ///
 /// - a `Coeffs` struct, one `f64` per entry in `fields` (lowercased);
 /// - `{NAME}_COEFFS` for each named row (e.g. `PGA_COEFFS`);
-/// - if there are SA rows, `SA_PERIODS`/`SA_COEFFS` (ascending) and
-///   `Coeffs::for_sa_period`;
+/// - if there are SA rows, `SA_PERIODS`/`SA_COEFFS` (ascending),
+///   `SA_PERIOD_RANGE` and `Coeffs::for_sa_period`;
 /// - `Coeffs::for_im`, for the IMs in the table.
 ///
 /// Each model `include!`s its own file into its own module (e.g.
@@ -329,14 +335,17 @@ fn generate_coeffs(csv_path: &str, out_file: &str, doc: &str, fields: &[&str]) {
             .map(|(_, row)| format!("    {},", coeffs_literal(row)))
             .collect::<Vec<_>>()
             .join("\n");
-        // OpenQuake's PGA-anchored fallback below the smallest SA period
-        // (`CoeffsTable._pga_interp_fallback`), only possible with a PGA row.
-        let below_min = if has_pga {
-            "if i == 0 && period >= PGA_ANCHOR && SA_PERIODS[0] <= MIN_SA_GATE {
-            return Ok(PGA_COEFFS.interp(&SA_COEFFS[0], log_ratio(period, PGA_ANCHOR, SA_PERIODS[0])));
-        }"
+        // The PGA-anchored fallback is only possible with a PGA row.
+        let max = periods[periods.len() - 1];
+        let (min, below_min) = if has_pga && periods[0] > PGA_ANCHOR && periods[0] <= MIN_SA_GATE {
+            (
+                PGA_ANCHOR,
+                "if i == 0 {
+            return Ok(PGA_COEFFS.interp(&SA_COEFFS[0], log_ratio(period, min, SA_PERIODS[0])));
+        }",
+            )
         } else {
-            ""
+            (periods[0], "")
         };
         format!(
             r#"
@@ -348,12 +357,8 @@ pub static SA_COEFFS: [Coeffs; {n}] = [
 {rows}
 ];
 
-/// PGA stands in for SA at this period below the smallest tabulated period,
-/// if that period is at most `MIN_SA_GATE` (OpenQuake's `_pga_interp_fallback`).
-#[allow(dead_code)]
-const PGA_ANCHOR: f64 = 0.01;
-#[allow(dead_code)]
-const MIN_SA_GATE: f64 = 0.05;
+/// Smallest and largest period (seconds) that `Coeffs::for_sa_period` accepts.
+pub const SA_PERIOD_RANGE: (f64, f64) = ({min:?}, {max:?});
 
 fn log_ratio(period: f64, below: f64, above: f64) -> f64 {{
     (period.ln() - below.ln()) / (above.ln() - below.ln())
@@ -364,11 +369,11 @@ impl Coeffs {{
     /// `CoeffsTable.__getitem__` (`opt=0`, `logratio=True`): the tabulated row
     /// if there is one, else linear interpolation in ln(period) between the
     /// neighbouring rows, else (below the smallest SA period, if the table
-    /// has PGA) interpolation from PGA anchored at `PGA_ANCHOR` (0.01 s).
-    /// Other periods are errors.
+    /// has PGA) interpolation from PGA anchored at 0.01 s. Periods outside
+    /// `SA_PERIOD_RANGE` are errors.
     pub fn for_sa_period(period: f64) -> Result<Self, GMMError> {{
-        let (min, max) = (SA_PERIODS[0], SA_PERIODS[SA_PERIODS.len() - 1]);
-        if period.is_nan() || period > max {{
+        let (min, max) = SA_PERIOD_RANGE;
+        if !(min..=max).contains(&period) {{
             return Err(GMMError::UnsupportedPeriod {{ period, min, max }});
         }}
         // First index with SA_PERIODS[i] >= period.
@@ -377,9 +382,6 @@ impl Coeffs {{
             return Ok(SA_COEFFS[i]);
         }}
         {below_min}
-        if i == 0 {{
-            return Err(GMMError::UnsupportedPeriod {{ period, min, max }});
-        }}
         let ratio = log_ratio(period, SA_PERIODS[i - 1], SA_PERIODS[i]);
         Ok(SA_COEFFS[i - 1].interp(&SA_COEFFS[i], ratio))
     }}
