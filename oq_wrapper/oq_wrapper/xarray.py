@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal, overload
 
 import pandas as pd
 import xarray as xr
@@ -188,14 +188,39 @@ def run_gmm_xarray(
     return _pack_dataset(df_result)
 
 
+@overload
 def run_gmm_logic_tree_xarray(
     gmm_lt: constants.GMMLogicTree,
     tect_type: constants.TectType,
     inputs: xr.Dataset,
     im: str,
     periods: Sequence[float | int] | None = None,
-    **kwargs: Any,
-) -> xr.Dataset:
+    *,
+    return_ind_results: Literal[False] = False,
+) -> xr.Dataset: ...  # numpydoc ignore=GL08
+
+
+@overload
+def run_gmm_logic_tree_xarray(
+    gmm_lt: constants.GMMLogicTree,
+    tect_type: constants.TectType,
+    inputs: xr.Dataset,
+    im: str,
+    periods: Sequence[float | int] | None = None,
+    *,
+    return_ind_results: Literal[True],
+) -> tuple[xr.Dataset, dict[str, tuple[float, xr.Dataset]]]: ...  # numpydoc ignore=GL08
+
+
+def run_gmm_logic_tree_xarray(
+    gmm_lt: constants.GMMLogicTree,
+    tect_type: constants.TectType,
+    inputs: xr.Dataset,
+    im: str,
+    periods: Sequence[float | int] | None = None,
+    *,
+    return_ind_results: bool = False,
+) -> xr.Dataset | tuple[xr.Dataset, dict[str, tuple[float, xr.Dataset]]]:
     """
     Run OpenQuake GMM Logic Tree for the given xarray dataset and intensity measure.
 
@@ -212,15 +237,15 @@ def run_gmm_logic_tree_xarray(
         Intensity measure (e.g., 'PGA', 'pSA', 'EAS')
     periods : Sequence[float | int], optional
         Periods to compute for pSA
-    **kwargs : Any
-        Keyword arguments passed to `run_gmm_logic_tree`
+    return_ind_results : bool, optional
+        Also return the weight and dataset for each logic tree branch.
 
     Returns
     -------
-    xr.Dataset
-        A Dataset containing the GMM results. Statistics (mean, std_Total)
-        are stored as data variables. The intensity measure type is stored
-        in the global attributes.
+    xr.Dataset or tuple of (xr.Dataset, dict)
+        The combined dataset stores mean and std_Total as data variables and
+        the intensity measure as a global attribute. If `return_ind_results`
+        is True, the second element maps branch names to (weight, dataset).
 
     Notes
     -----
@@ -294,7 +319,13 @@ def run_gmm_logic_tree_xarray(
         rupture_df=rupture_df,
         im=im,
         periods=periods,
-        **kwargs,
+        return_ind_results=return_ind_results,
     )
 
+    if isinstance(df_result, tuple):
+        combined, branches = df_result
+        return _pack_dataset(combined), {
+            name: (weight, _pack_dataset(frame))
+            for name, (weight, frame) in branches.items()
+        }
     return _pack_dataset(df_result)

@@ -79,10 +79,10 @@ def test_run_gmm_xarray_psa_adds_period_dimension() -> None:
     assert np.isfinite(value)
 
 
-def test_run_gmm_logic_tree_xarray_broadcasts_dimensions() -> None:
+def _logic_tree_inputs() -> xr.Dataset:
     rng = np.random.default_rng(seed=0)
     num_stations = 3
-    inputs = xr.Dataset(
+    return xr.Dataset(
         {
             "rrup": ("station", np.linspace(1, 100, num=num_stations)),
             "rjb": ("station", rng.uniform(1, 100, size=(num_stations,))),
@@ -104,10 +104,12 @@ def test_run_gmm_logic_tree_xarray_broadcasts_dimensions() -> None:
         coords={"station": [f"a_{i}" for i in range(1, num_stations + 1)]},
     )
 
+
+def test_run_gmm_logic_tree_xarray_broadcasts_dimensions() -> None:
     result = oqwx.run_gmm_logic_tree_xarray(
         oqw.constants.GMMLogicTree.NSHM2022,
         oqw.constants.TectType.ACTIVE_SHALLOW,
-        inputs,
+        _logic_tree_inputs(),
         "pSA",
         periods=[1.0],
     )
@@ -119,6 +121,26 @@ def test_run_gmm_logic_tree_xarray_broadcasts_dimensions() -> None:
     value = result["mean"].sel(station="a_2").sel(period=1.0, method="nearest").item()
     assert isinstance(value, float)
     assert np.isfinite(value)
+
+
+def test_run_gmm_logic_tree_xarray_returns_weighted_branches() -> None:
+    inputs = _logic_tree_inputs()
+    tree = oqw.constants.GMMLogicTree.NSHM2022
+    tect = oqw.constants.TectType.ACTIVE_SHALLOW
+    periods = [1.0, 2.0]
+    combined, branches = oqwx.run_gmm_logic_tree_xarray(
+        tree, tect, inputs, "pSA", periods, return_ind_results=True
+    )
+
+    expected = oqwx.run_gmm_logic_tree_xarray(tree, tect, inputs, "pSA", periods)
+    xr.testing.assert_identical(combined, expected)
+    assert sum(weight for weight, _ in branches.values()) == pytest.approx(1)
+    weight, central = branches["A_22_CENTRAL"]
+    assert weight == pytest.approx(0.112)
+    xr.testing.assert_identical(
+        central,
+        oqwx.run_gmm_xarray(oqw.constants.GMM.A_22, tect, inputs, "pSA", periods),
+    )
 
 
 # No GMM in oq_wrapper.constants.GMM currently supports the "EAS" intensity
